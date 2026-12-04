@@ -235,11 +235,11 @@ s.Command("emails:send").EveryMinute().WithoutOverlapping()
 
 Метод `WithoutOverlapping` удерживает блокировку в [cache](cache.md), пока выполняется задача. Каждый запуск `schedule:run` создаёт отдельный процесс, поэтому для блокировки нужно хранилище, доступное всем процессам, например [хранилище `database`](cache.md#the-database-store) с таблицей блокировок. Хранилище `memory` держит блокировку в одном процессе, поэтому следующий запуск `schedule:run` через минуту её не увидит. Если вы используете блокировку с хранилищем `memory`, команда `schedule:list` выдаст предупреждение.
 
-Если хранилище cache по умолчанию доступно не всем процессам, с помощью `UseCache` можно выбрать другое хранилище для блокировок планировщика. Передайте в этот метод хранилище, полученное через [`cache.Named`](cache.md#using-several-stores), и в нём будут храниться блокировки всех задач:
+Если хранилище cache по умолчанию доступно не всем процессам, с помощью `UseCache` можно выбрать другое хранилище для блокировок планировщика. Передайте в этот метод хранилище, полученное через [`cache.Use`](cache.md#using-several-stores), и в нём будут храниться блокировки всех задач:
 
 ```go
 func Schedule(ctx context.Context, s *schedule.Schedule) {
-	s.UseCache(cache.Named(ctx, "database"))
+	s.UseCache(cache.Use("database"))
 
 	s.Command("emails:send").EveryMinute().WithoutOverlapping()
 }

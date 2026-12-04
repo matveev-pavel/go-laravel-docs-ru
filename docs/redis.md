@@ -72,7 +72,7 @@ cfg.Redis.Connections["sessions"] = config.RedisConnection{
 <a name="running-commands"></a>
 ## Выполнение команд
 
-Передайте контекст в `redis.Default`, чтобы получить клиент для соединения по умолчанию. У клиента есть метод для каждой команды Redis. В обработчике передавайте запрос как контекст. Каждый метод тоже принимает контекст и возвращает объект команды. Метод `Result` у этого объекта дожидается ответа. В примере ниже обработчик увеличивает счётчик просмотров поста и возвращает новое значение.
+Передайте контекст в `redis.From`, чтобы получить клиент для соединения по умолчанию. У клиента есть метод для каждой команды Redis. В обработчике передавайте запрос как контекст. Каждый метод тоже принимает контекст и возвращает объект команды. Метод `Result` у этого объекта дожидается ответа. В примере ниже обработчик увеличивает счётчик просмотров поста и возвращает новое значение.
 
 ```go
 package posts
@@ -90,7 +90,7 @@ func View(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	views, err := redis.Default(r).Incr(r, fmt.Sprintf("post:%d:views", id)).Result()
+	views, err := redis.From(r).Incr(r, fmt.Sprintf("post:%d:views", id)).Result()
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -104,7 +104,7 @@ func View(r *web.Request) *web.Response {
 Для ответов на команды Redis используются типы Go, например `string` для `Get`, `[]string` для `LRange`, `int64` для `Incr` и `map[string]string` для `HGetAll`. При обращении к отсутствующему списку или хешу вы получите пустую коллекцию. Если же передать отсутствующий ключ в `Get`, метод вернёт ошибку `redis.Nil`. Если ключа может не быть, проверяйте эту ошибку.
 
 ```go
-name, err := redis.Default(r).Get(r, "user:42:name").Result()
+name, err := redis.From(r).Get(r, "user:42:name").Result()
 if errors.Is(err, redis.Nil) {
 	name = "Guest"
 } else if err != nil {
@@ -149,7 +149,7 @@ func Update(r *web.Request) *web.Response {
 	}
 
 	key := fmt.Sprintf("user:%d:preferences", id)
-	if err := redis.Default(r).Set(r, key, data, 0).Err(); err != nil {
+	if err := redis.From(r).Set(r, key, data, 0).Err(); err != nil {
 		return web.Fail(err)
 	}
 
@@ -162,7 +162,7 @@ func Show(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	data, err := redis.Default(r).Get(r, fmt.Sprintf("user:%d:preferences", id)).Bytes()
+	data, err := redis.From(r).Get(r, fmt.Sprintf("user:%d:preferences", id)).Bytes()
 	if errors.Is(err, redis.Nil) {
 		return web.JSON(Preferences{Theme: "light"})
 	} else if err != nil {
@@ -183,7 +183,7 @@ func Show(r *web.Request) *web.Response {
 <a name="choosing-a-connection"></a>
 ### Выбор соединения
 
-Для доступа к соединению по умолчанию вызовите `redis.Default`. Для другого настроенного соединения передайте его имя в `redis.Connection`.
+Для доступа к соединению по умолчанию вызовите `redis.From`. Для другого настроенного соединения передайте его имя в `redis.Connection`.
 
 ```go
 reports := redis.Connection(r, "reports")
@@ -204,13 +204,13 @@ if err := reports.Expire(r, "report:42", time.Hour).Err(); err != nil {
 Чтобы преобразовать ответ в другой тип, например получить последовательность байтов или число, вызовите `Bytes`, `Int` или `Bool` вместо `Result`.
 
 ```go
-avatar, err := redis.Default(r).Get(r, "avatar:42").Bytes()
+avatar, err := redis.From(r).Get(r, "avatar:42").Bytes()
 ```
 
 Если у клиента нет метода для нужной команды, передайте команду и её аргументы в `Do`, затем прочитайте ответ через `Text`, `Int64`, `Slice` или другой метод возвращённого объекта.
 
 ```go
-info, err := redis.Default(r).Do(r, "CLIENT", "INFO").Text()
+info, err := redis.From(r).Do(r, "CLIENT", "INFO").Text()
 ```
 
 <a name="pipelines-and-transactions"></a>
@@ -222,7 +222,7 @@ info, err := redis.Default(r).Do(r, "CLIENT", "INFO").Text()
 
 ```go
 func (*ResetViews) Run(ctx context.Context, c *console.Console) error {
-	_, err := redis.Default(ctx).Pipelined(ctx, func(pipe redis.Pipeliner) error {
+	_, err := redis.From(ctx).Pipelined(ctx, func(pipe redis.Pipeliner) error {
 		for id := 1; id <= 1000; id++ {
 			pipe.Set(ctx, fmt.Sprintf("post:%d:views", id), 0, 0)
 		}
@@ -239,7 +239,7 @@ func (*ResetViews) Run(ctx context.Context, c *console.Console) error {
 ```go
 var userVisits, totalVisits *redis.IntCmd
 
-_, err := redis.Default(r).TxPipelined(r, func(tx redis.Pipeliner) error {
+_, err := redis.From(r).TxPipelined(r, func(tx redis.Pipeliner) error {
 	userVisits = tx.Incr(r, "user_visits")
 	totalVisits = tx.Incr(r, "total_visits")
 
@@ -270,7 +270,7 @@ end
 return counter
 `)
 
-counter, err := countVisit.Run(r, redis.Default(r), []string{"first-counter", "second-counter"}).Int64()
+counter, err := countVisit.Run(r, redis.From(r), []string{"first-counter", "second-counter"}).Int64()
 ```
 
 Подробнее о том, как писать скрипты, читайте в [документации Redis по скриптам Lua](https://redis.io/docs/latest/develop/programmability/eval-intro/).
@@ -290,7 +290,7 @@ if err != nil {
 	return web.Fail(err)
 }
 
-if err := redis.Default(r).Publish(r, "orders", message).Err(); err != nil {
+if err := redis.From(r).Publish(r, "orders", message).Err(); err != nil {
 	return web.Fail(err)
 }
 ```
@@ -299,7 +299,7 @@ if err := redis.Default(r).Publish(r, "orders", message).Err(); err != nil {
 
 ```go
 func (*WatchOrders) Run(ctx context.Context, c *console.Console) error {
-	subscription := redis.Default(ctx).Subscribe(ctx, "orders")
+	subscription := redis.From(ctx).Subscribe(ctx, "orders")
 	defer subscription.Close()
 
 	messages := subscription.Channel()
@@ -339,7 +339,7 @@ func (*WatchOrders) Run(ctx context.Context, c *console.Console) error {
 В примере ниже worker ждёт до 5 секунд, пока в списке `uploads` появится элемент. Он возвращает имя списка и элемент, а при истечении времени ожидания — `redis.Nil`.
 
 ```go
-upload, err := redis.Default(ctx).BLPop(ctx, 5*time.Second, "uploads").Result()
+upload, err := redis.From(ctx).BLPop(ctx, 5*time.Second, "uploads").Result()
 ```
 
 Блокирующая команда ждёт столько, сколько вы указали, даже если это дольше тайм-аута ожидания ответа у клиента. Она прекращает ждать, когда завершается её контекст.
@@ -352,10 +352,10 @@ upload, err := redis.Default(ctx).BLPop(ctx, 5*time.Second, "uploads").Result()
 <a name="adding-connections-at-runtime"></a>
 ## Добавление соединений во время выполнения
 
-Если URL соединения с Redis становится известен только во время выполнения приложения, добавляйте или заменяйте соединения методом `Add` у объекта, который возвращает `redis.From`. Например, приложение может читать из базы данных URL собственного сервера команды. Вызывать этот метод можно из обработчиков, консольных команд и job.
+Если URL соединения с Redis становится известен только во время выполнения приложения, добавляйте или заменяйте соединения методом `Add` у объекта, который возвращает `redis.Manager`. Например, приложение может читать из базы данных URL собственного сервера команды. Вызывать этот метод можно из обработчиков, консольных команд и job.
 
 ```go
-redis.From(ctx).Add("team:"+team.Slug, config.RedisConnection{URL: team.RedisURL})
+redis.Manager(ctx).Add("team:"+team.Slug, config.RedisConnection{URL: team.RedisURL})
 
 keys, err := redis.Connection(ctx, "team:"+team.Slug).DBSize(ctx).Result()
 ```
@@ -365,7 +365,7 @@ keys, err := redis.Connection(ctx, "team:"+team.Slug).DBSize(ctx).Result()
 Добавленные соединения остаются в памяти, пока их явно не удалят. Если динамическое соединение больше не нужно, например после удаления команды, вызовите `Remove`. Метод `Remove` закрывает клиент этого соединения, а все команды, которые ещё выполняются через него, завершаются ошибкой.
 
 ```go
-if err := redis.From(ctx).Remove("team:" + team.Slug); err != nil {
+if err := redis.Manager(ctx).Remove("team:" + team.Slug); err != nil {
 	return err
 }
 ```

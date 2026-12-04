@@ -279,7 +279,7 @@ func (q *Quotes) Show(r *web.Request) *web.Response {
 
 ```go
 app.Channels(func(channel *routing.Channels) {
-	channel.Private("billing.invoices.{invoice}", b.AuthorizeInvoice)
+	channel.PrivateRequest("billing.invoices.{invoice}", b.AuthorizeInvoice)
 })
 ```
 

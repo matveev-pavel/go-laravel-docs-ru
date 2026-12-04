@@ -140,12 +140,12 @@ CACHE_FAILOVER_STORES=redis,database
 <a name="using-several-stores"></a>
 ### Использование нескольких хранилищ
 
-Большинству приложений достаточно хранилища, заданного в `CACHE_STORE`. Иногда нужно ещё одно хранилище, например для отчётов в базе данных, когда всё остальное хранится в Redis. Передайте имя хранилища в `cache.Named`. Вызов вернёт `*cache.Cache` с методом для каждой функции на этой странице.
+Большинству приложений достаточно хранилища, заданного в `CACHE_STORE`. Иногда нужно ещё одно хранилище, например для отчётов в базе данных, когда всё остальное хранится в Redis. Передайте имя хранилища в `cache.Use`. Вызов вернёт `*cache.Cache` с методом для каждой функции на этой странице.
 
 ```go
-reports := cache.Named(r, "database")
+reports := cache.Use("database")
 
-total, err := reports.Remember[int](
+total, err := reports.Remember(
 	r,
 	"reports:total",
 	time.Hour,
@@ -155,7 +155,7 @@ total, err := reports.Remember[int](
 )
 ```
 
-Имя для `cache.Named` можно взять из [таблицы хранилищ](#configuration). Можно также указать имя [собственного хранилища](#cache-stores-of-your-own) или хранилища, которое добавил [пакет](packages.md). Если указать несуществующее хранилище или выбрать `database` в приложении без базы данных, возникнет паника. В сообщении будет указано, что исправить.
+Имя для `cache.Use` можно взять из [таблицы хранилищ](#configuration). Можно также указать имя [собственного хранилища](#cache-stores-of-your-own) или хранилища, которое добавил [пакет](packages.md). Если указать несуществующее хранилище или выбрать `database` в приложении без базы данных, при вызове метода этого хранилища возникнет паника. В сообщении будет указано, что исправить.
 
 <a name="using-the-cache"></a>
 ## Работа с cache
@@ -305,13 +305,13 @@ laravel cache:clear database
 Если в одном запросе один и тот же ключ cache читают несколько раз (например, когда одно значение настройки нужно middleware, макету и обработчику), `cache.Memo` избавляет от повторных обращений к хранилищу. Функция возвращает хранилище по умолчанию с мемоизацией. Каждое прочитанное значение остаётся в памяти до конца текущего запроса.
 
 ```go
-settings := cache.Memo(r)
+settings := cache.Memo()
 
 theme, ok, err := settings.Get[string](r, "settings:theme") // Reads the store...
 theme, ok, err = settings.Get[string](r, "settings:theme")  // Served from memory...
 ```
 
-Все вызовы `cache.Memo(r)` в рамках одного запроса используют одни и те же значения в памяти. Даже если один ключ нужен и middleware, и обработчику, к хранилищу за ним обратятся только один раз. Чтобы включить мемоизацию для другого хранилища, вызовите у него `Memo`, как в `cache.Named(r, "database").Memo()`. При записи или удалении ключа его копия сбрасывается, поэтому запрос всегда видит собственные изменения.
+Все вызовы `cache.Memo()` в рамках одного запроса используют одни и те же значения в памяти. Поэтому, если один ключ нужен и middleware, и обработчику, к хранилищу за ним обратятся только один раз. Чтобы включить мемоизацию для другого хранилища, вызовите у него `Memo`, как в `cache.Use("database").Memo()`. При записи или удалении ключа его копия сбрасывается, поэтому запрос всегда видит собственные изменения.
 
 <a name="atomic-locks"></a>
 ## Атомарные блокировки
@@ -335,7 +335,7 @@ import (
 )
 
 func Generate(r *web.Request) *web.Response {
-	lock := cache.Lock(r, "reports", 10*time.Second)
+	lock := cache.Lock("reports", 10*time.Second)
 
 	acquired, err := lock.Run(r, func(ctx context.Context) error {
 		// Generate the report...
@@ -355,7 +355,7 @@ func Generate(r *web.Request) *web.Response {
 Если блокировка недоступна, можно дождаться её с помощью `BlockRun`. Передайте время ожидания и функцию, которую нужно выполнить. Если захватить блокировку за это время не удалось, `BlockRun` возвращает `*cache.LockTimeoutError`. Когда вы передаёте эту ошибку в `web.Fail`, Laravel формирует ответ с кодом состояния `423 Locked`.
 
 ```go
-lock := cache.Lock(r, "reports", 10*time.Second)
+lock := cache.Lock("reports", 10*time.Second)
 err := lock.BlockRun(r, 5*time.Second, func(ctx context.Context) error {
 	// Lock acquired after waiting up to 5 seconds...
 	return nil
@@ -404,7 +404,7 @@ func Process(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	lock := cache.Lock(r, "processing", 2*time.Minute)
+	lock := cache.Lock("processing", 2*time.Minute)
 
 	acquired, err := lock.Acquire(r)
 	if err != nil {
@@ -442,16 +442,16 @@ type ProcessPodcast struct {
 func (j ProcessPodcast) Handle(ctx context.Context) error {
 	// Process the podcast...
 
-	_, err := cache.RestoreLock(ctx, "processing", j.Owner).Release(ctx)
+	_, err := cache.RestoreLock("processing", j.Owner).Release(ctx)
 
 	return err
 }
 ```
 
-Чтобы освободить блокировку независимо от того, кто сейчас её держит, вызовите `ForceRelease`.
+Чтобы освободить блокировку независимо от того, кто сейчас её держит, вызовите `ForceReleaseLock`.
 
 ```go
-err := cache.RestoreLock(r, "processing", "").ForceRelease(r)
+err := cache.ForceReleaseLock(r, "processing")
 ```
 
 <a name="refreshing-locks"></a>
@@ -460,7 +460,7 @@ err := cache.RestoreLock(r, "processing", "").ForceRelease(r)
 Для долгой работы захватите блокировку на короткое время и продлевайте её по мере выполнения работы, чтобы не гадать заранее, сколько времени понадобится. `Refresh` отсчитывает исходное время жизни блокировки заново с момента вызова и возвращает `false`, если блокировка захвачена другим владельцем.
 
 ```go
-lock := cache.Lock(r, "yearly-reports", time.Minute)
+lock := cache.Lock("yearly-reports", time.Minute)
 
 acquired, err := lock.Acquire(r)
 if err != nil {
@@ -484,7 +484,7 @@ for month := 1; month <= 12; month++ {
 }
 ```
 
-Если время жизни блокировки истекло и никто другой за это время её не захватил, `Refresh` снова захватывает её и возвращает `true`. Пока блокировка была свободна, другой процесс мог выполнить часть работы. Поэтому продлевайте блокировку перед каждым шагом.
+Если время жизни блокировки истекло и никто другой за это время её не захватил, `Refresh` снова захватывает её и возвращает `true`. Пока блокировка была свободна, другой процесс мог выполнить часть работы. Поэтому продлевайте блокировку перед каждым шагом, а не после него.
 
 У восстановленной блокировки нет сведений об исходном времени жизни. Чтобы её продлить, воспользуйтесь `RefreshFor` (`RefreshFor(ctx, 2*time.Minute)`).
 
@@ -508,7 +508,7 @@ LOG_LEVEL=debug
 <a name="cache-stores-of-your-own"></a>
 ## Собственные хранилища cache
 
-Если для бэкенда нет встроенного хранилища (например, для Memcached), реализуйте интерфейс `cache.Store`, чтобы сохранять в нём значения из cache. Достаточно, чтобы ваше хранилище сохраняло данные по ключам в виде байтов. Laravel сам кодирует значения в JSON, добавляет префиксы к ключам, учитывает время жизни значений и ведёт log.
+Чтобы хранить значения cache в бэкенде без встроенного хранилища (например, в Memcached), реализуйте интерфейс `cache.Store`. Достаточно, чтобы ваше хранилище сохраняло данные по ключам в виде байтов. Laravel сам кодирует значения в JSON, добавляет префиксы к ключам, учитывает время жизни значений и ведёт log.
 
 ```go
 type Store interface {
@@ -548,7 +548,7 @@ return laravel.Options{
 CACHE_STORE=memcached
 ```
 
-Имя можно использовать везде, где принимается имя хранилища, в том числе в `cache.Named(r, "memcached")` и `CACHE_FAILOVER_STORES=memcached,memory`. Если дать хранилищу имя встроенного хранилища, например `redis`, оно заменит встроенное.
+Имя можно использовать везде, где принимается имя хранилища, в том числе в `cache.Use("memcached")` и `CACHE_FAILOVER_STORES=memcached,memory`. Если дать хранилищу имя встроенного хранилища, например `redis`, оно заменит встроенное.
 
 <a name="testing"></a>
 ## Тестирование

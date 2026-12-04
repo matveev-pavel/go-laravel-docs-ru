@@ -628,34 +628,18 @@ func Apply(r *web.Request) *web.Response {
 <a name="adding-rules-in-the-handler"></a>
 ### Добавление правил в обработчике
 
-Иногда правилу нужно значение, которое есть только у обработчика, например загруженная им команда. Добавьте структуре формы неэкспортируемое поле, задайте его в экземпляре структуры и передайте указатель на этот экземпляр в `r.ValidateInto`. При заполнении структуры входными данными неэкспортируемые поля не меняются, поэтому метод `Rules` прочитает заданное вами значение. Например, при проверке уникальности названия эта форма пропускает строку самой команды:
+Иногда правилу нужно значение, которое есть только у обработчика, например загруженная им команда. А для небольшого endpoint не нужна структура формы на уровне пакета. Передайте аргументы `rule.Field` прямо в `r.ValidateInto`, чтобы проверить структуру, объявленную в обработчике, по правилам, которые используют его значения. Например, при проверке уникальности нового названия этот обработчик пропускает строку самой команды:
 
 ```go
 package teams
 
 import (
 	"go.laravel.com/model"
-	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
 	"app/models"
 )
-
-type RenameTeam struct {
-	Name string `json:"name"`
-	team models.Team
-}
-
-func (f *RenameTeam) Rules() validation.Rules {
-	return validation.For(f,
-		rule.Field(&f.Name,
-			rule.Required,
-			rule.Max(255),
-			model.Unique[models.Team]().Ignore(f.team),
-		),
-	)
-}
 
 func Rename(r *web.Request) *web.Response {
 	team, err := model.FromRoute[models.Team](r, "team")
@@ -663,8 +647,17 @@ func Rename(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	form := RenameTeam{team: team}
-	if err := r.ValidateInto(&form); err != nil {
+	var form struct {
+		Name string `json:"name"`
+	}
+	err = r.ValidateInto(&form,
+		rule.Field(&form.Name,
+			rule.Required,
+			rule.Max(255),
+			model.Unique[models.Team]().Ignore(team),
+		),
+	)
+	if err != nil {
 		return web.Fail(err)
 	}
 
@@ -674,7 +667,9 @@ func Rename(r *web.Request) *web.Response {
 }
 ```
 
-Метод `ValidateInto` по-прежнему сначала вызывает `Authorize` формы. Если валидация не проходит, Laravel перенаправляет браузер обратно к форме с ошибками и введёнными данными, а клиенту API возвращает JSON-ответ с кодом `422` и списком ошибок. (`ValidateInInto` тоже принимает указатель на структуру и позволяет задать имя набора ошибок.)
+Если вам удобнее использовать именованную структуру формы с собственными методами `Rules` и `Authorize`, добавьте в неё неэкспортируемое поле, запишите в него загруженное значение и вызовите `r.ValidateInto(&form)` без дополнительных аргументов. При заполнении структуры входными данными неэкспортируемые поля не меняются, поэтому `Authorize` и `Rules` прочитают заданное вами значение. (`ValidateInInto` принимает имя [именованного набора ошибок](#pages-with-several-forms) перед указателем, а в `r.QueryInto` можно так же передавать аргументы `rule.Field` прямо в вызове.)
+
+Если валидация не проходит, Laravel перенаправляет браузер обратно к форме с ошибками и введёнными данными, а клиенту API возвращает JSON-ответ с кодом `422` и списком ошибок.
 
 <a name="adding-errors-after-validation"></a>
 ### Добавление ошибок после валидации

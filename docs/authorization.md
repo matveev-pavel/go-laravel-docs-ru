@@ -32,7 +32,7 @@ if err := auth.Authorize(r, policies.UpdatePost(&post)); err != nil {
 <a name="writing-policies"></a>
 ## Как писать policy
 
-Разместите все policy в пакете `policies` и выделите отдельный файл для каждой модели. Каждая функция принимает записи, нужные для проверки права, и возвращает `auth.Ability`. Это функция, которая получает вошедшего пользователя и возвращает `nil`, если действие разрешено, или ошибку отказа, если оно запрещено.
+Разместите все policy в пакете `policies` и выделите отдельный файл для каждой модели. Каждая функция принимает записи, нужные для проверки права, и возвращает `auth.Ability`. Эта функция получает контекст и вошедшего пользователя. Если действие разрешено, она возвращает `nil`, иначе — ошибку отказа.
 
 Допустим, каждая запись модели `Post` хранит `UserID` автора. Эта policy в `policies/post.go` разрешает обновлять или удалять пост только его автору:
 
@@ -40,19 +40,21 @@ if err := auth.Authorize(r, policies.UpdatePost(&post)); err != nil {
 package policies
 
 import (
+	"context"
+
 	"go.laravel.com/auth"
 
 	"app/models"
 )
 
 func UpdatePost(post *models.Post) auth.Ability[models.User] {
-	return func(user *models.User) error {
+	return func(_ context.Context, user *models.User) error {
 		return auth.Allow(user.ID == post.UserID)
 	}
 }
 
 func DeletePost(post *models.Post) auth.Ability[models.User] {
-	return func(user *models.User) error {
+	return func(_ context.Context, user *models.User) error {
 		return auth.Allow(user.ID == post.UserID)
 	}
 }
@@ -66,13 +68,13 @@ Policy состоит из обычных функций. Если в неско
 
 ```go
 func UpdatePost(post *models.Post) auth.Ability[models.User] {
-	return func(user *models.User) error {
+	return func(_ context.Context, user *models.User) error {
 		return auth.Allow(ownsPost(user, post))
 	}
 }
 
 func DeletePost(post *models.Post) auth.Ability[models.User] {
-	return func(user *models.User) error {
+	return func(_ context.Context, user *models.User) error {
 		return auth.Allow(ownsPost(user, post))
 	}
 }
@@ -89,7 +91,7 @@ func ownsPost(user *models.User, post *models.Post) bool {
 
 ```go
 func UpdatePost(post *models.Post) auth.Ability[models.User] {
-	return func(user *models.User) error {
+	return func(_ context.Context, user *models.User) error {
 		if user.ID != post.UserID {
 			return auth.Deny("You do not own this post.")
 		}
@@ -103,7 +105,7 @@ func UpdatePost(post *models.Post) auth.Ability[models.User] {
 
 ```go
 func ViewProject(project *models.Project) auth.Ability[models.User] {
-	return func(user *models.User) error {
+	return func(_ context.Context, user *models.User) error {
 		if user.TeamID != project.TeamID {
 			return auth.DenyAsNotFound()
 		}
@@ -126,7 +128,7 @@ return auth.DenyWithStatus(401)
 
 ```go
 func CreatePost() auth.Ability[models.User] {
-	return func(user *models.User) error {
+	return func(_ context.Context, user *models.User) error {
 		return auth.Allow(user.EmailVerifiedAt != nil)
 	}
 }
@@ -138,13 +140,15 @@ func CreatePost() auth.Ability[models.User] {
 package policies
 
 import (
+	"context"
+
 	"go.laravel.com/auth"
 
 	"app/models"
 )
 
 func ViewAdminDashboard() auth.Ability[models.User] {
-	return func(user *models.User) error {
+	return func(_ context.Context, user *models.User) error {
 		return auth.Allow(user.IsAdmin)
 	}
 }
@@ -157,7 +161,7 @@ func ViewAdminDashboard() auth.Ability[models.User] {
 
 ```go
 func ViewPost(post *models.Post) auth.GuestAbility[models.User] {
-	return func(user *models.User) error {
+	return func(_ context.Context, user *models.User) error {
 		return auth.Allow(post.Published || user != nil && user.ID == post.UserID)
 	}
 }
@@ -170,17 +174,17 @@ func ViewPost(post *models.Post) auth.GuestAbility[models.User] {
 
 ```go
 func orAdmin(ability auth.Ability[models.User]) auth.Ability[models.User] {
-	return func(user *models.User) error {
+	return func(ctx context.Context, user *models.User) error {
 		if user.IsAdmin {
 			return nil
 		}
 
-		return ability(user)
+		return ability(ctx, user)
 	}
 }
 
 func UpdatePost(post *models.Post) auth.Ability[models.User] {
-	return orAdmin(func(user *models.User) error {
+	return orAdmin(func(_ context.Context, user *models.User) error {
 		return auth.Allow(user.ID == post.UserID)
 	})
 }
@@ -198,7 +202,7 @@ Laravel отказывает гостям до вызова `auth.Ability`, по
 
 ```go
 func ForceDeletePost(post *models.Post) auth.Ability[models.User] {
-	return func(user *models.User) error {
+	return func(_ context.Context, user *models.User) error {
 		return auth.Allow(user.ID == post.UserID)
 	}
 }
@@ -207,7 +211,7 @@ func ForceDeletePost(post *models.Post) auth.Ability[models.User] {
 <a name="abilities-that-query-the-database"></a>
 ### Проверки прав с запросом к базе данных
 
-Если для проверки права нужен запрос к базе данных, примите `context.Context` первым аргументом функции из policy и передайте этот контекст в запрос. Например, эта policy разрешает автору удалить пост, только если у поста нет комментариев:
+Каждая проверка прав получает контекст запроса `context.Context`. Поэтому policy может обращаться к базе данных, получать текущее время или вызывать сервисы приложения без изменения сигнатуры её функции-конструктора. Например, эта policy разрешает автору удалить пост, только если у поста нет комментариев:
 
 ```go
 package policies
@@ -221,8 +225,8 @@ import (
 	"app/models"
 )
 
-func DeletePost(ctx context.Context, post *models.Post) auth.Ability[models.User] {
-	return func(user *models.User) error {
+func DeletePost(post *models.Post) auth.Ability[models.User] {
+	return func(ctx context.Context, user *models.User) error {
 		if user.ID != post.UserID {
 			return auth.Deny("You do not own this post.")
 		}
@@ -241,7 +245,7 @@ func DeletePost(ctx context.Context, post *models.Post) auth.Ability[models.User
 }
 ```
 
-Обработчик передаёт `r` в качестве контекста (`policies.DeletePost(r, &post)`). Если при проверке возникнет другая ошибка, например сбой запроса к базе данных, Laravel ответит серверной ошибкой с кодом `500` вместо отказа в доступе.
+Проверяйте это право через `auth.Authorize(r, policies.DeletePost(&post))` так же, как и права из любой другой policy. Если при проверке возникнет другая ошибка, например сбой запроса к базе данных, Laravel ответит серверной ошибкой с кодом `500` вместо отказа в доступе.
 
 <a name="checking-abilities"></a>
 ## Проверка прав
@@ -314,7 +318,7 @@ func Create(r *web.Request) *web.Response {
 
 ```go
 func MovePost(post *models.Post, category *models.Category) auth.Ability[models.User] {
-	return func(user *models.User) error {
+	return func(_ context.Context, user *models.User) error {
 		return auth.Allow(user.ID == post.UserID && !category.Locked)
 	}
 }
@@ -385,13 +389,13 @@ func Update(r *web.Request) *web.Response {
 
 ```go
 func CreateProject() auth.Ability[models.Team] {
-	return func(team *models.Team) error {
+	return func(_ context.Context, team *models.Team) error {
 		return auth.Allow(team.ProjectsCount < team.ProjectLimit)
 	}
 }
 ```
 
-`auth.Authorize` и `auth.Can` проверяют права только вошедшего пользователя. Чтобы проверить права команды, вызовите функцию проверки напрямую, передав ей команду. При отказе функция вернёт ошибку, из которой формируется ответ с кодом `403` и сообщением об отказе. Вот обработчик маршрута `/teams/{team}/projects`:
+`auth.Authorize` и `auth.Can` проверяют права только вошедшего пользователя. Чтобы проверить права команды, передайте её в `auth.AuthorizeFor`. При отказе функция вернёт ошибку, из которой формируется ответ с кодом `403` и сообщением об отказе. Если передать `nil` вместо проверяемого субъекта, функция выполнит проверку как для гостя. Вот обработчик маршрута `/teams/{team}/projects`:
 
 ```go
 func Store(r *web.Request) *web.Response {
@@ -400,7 +404,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if err := policies.CreateProject()(&team); err != nil {
+	if err := auth.AuthorizeFor(r, &team, policies.CreateProject()); err != nil {
 		return web.Fail(err)
 	}
 
@@ -408,13 +412,13 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-Ту же ошибку отказа можно получить через `auth.AuthorizeFor(&team, policies.CreateProject())`. Если передать `nil` вместо команды или пользователя, функция выполнит проверку как для гостя. Если вам нужен `bool`, вызовите `auth.Allows(&team, policies.CreateProject())`. Обе функции позволяют проверять права и у других пользователей, например у каждого участника команды.
+Если вам нужен `bool`, вызовите `auth.Allows(r, &team, policies.CreateProject())`. Обе функции позволяют проверять права и у других пользователей, например у каждого участника команды.
 
-Вне обработчика вызовите функцию проверки с пользователем, которого вы получили в аргументе, как обработчик выше вызывает её с командой. Так проверка сработает в job и командах, как и в обработчиках:
+Вне обработчика также используйте `auth.AuthorizeFor`, чтобы проверить права пользователя, переданного в качестве аргумента. Так проверка сработает в job и командах, как и в обработчиках:
 
 ```go
 func Publish(ctx context.Context, author *models.User, post *models.Post) error {
-	if err := policies.UpdatePost(post)(author); err != nil {
+	if err := auth.AuthorizeFor(ctx, author, policies.UpdatePost(post)); err != nil {
 		return err
 	}
 
@@ -526,4 +530,4 @@ func TestOnlyTheAuthorMayUpdateAPost(t *testing.T) {
 }
 ```
 
-Проверка права — обычная функция, поэтому в модульном тесте её можно вызвать напрямую с записями, созданными в самом тесте (`policies.UpdatePost(&post)(&user)`). Обёртка вроде `orAdmin` выполняется и при прямом вызове.
+Проверка права — обычная функция, поэтому в модульном тесте её можно вызвать напрямую с записями, созданными в самом тесте (`policies.UpdatePost(&post)(t.Context(), &user)`). Обёртка вроде `orAdmin` выполняется и при прямом вызове.

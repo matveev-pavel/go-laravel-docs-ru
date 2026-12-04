@@ -82,7 +82,7 @@ if env == config.Local || env == config.Staging {
 | `Database.URL` | `DATABASE_URL` | нет | [База данных](database.md#configuration), к которой подключается приложение. |
 | `Database.WriteURL` | `DB_WRITE_URL` | `DATABASE_URL` | База данных для записи и транзакций, когда у соединения есть [реплики для чтения](database.md#read-and-write-connections). |
 | `Database.ReadHosts` | `DB_READ_HOSTS` | нет | [Реплики для чтения](database.md#read-and-write-connections) в виде списка хостов или полных URL через запятую. |
-| `Database.Sticky` | `DB_STICKY` | `false` | Читать ли из основной базы после записи [до конца текущего запроса](database.md#read-and-write-connections). |
+| `Database.Sticky` | `DB_STICKY` | `config.StickyAfterWrites` | Читать ли из основной базы после записи [до конца текущего запроса](database.md#read-and-write-connections). Если в `DB_STICKY` указано `false`, поле принимает значение `config.NeverSticky`. |
 | `Session.Driver` | `SESSION_DRIVER` | `cookie` | Где хранятся данные [сессии](session.md#configuration). |
 | `Session.Lifetime` | `SESSION_LIFETIME` | `120` минут | Сколько живёт сессия без активности. |
 | `Cache.Store` | `CACHE_STORE` | `memory` | Где хранятся значения [cache](cache.md#configuration). |

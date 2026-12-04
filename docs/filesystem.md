@@ -204,12 +204,12 @@ err := storage.Use("s3").Put(r, "reports/monthly.csv", []byte("name,total\nTaylo
 
 Функции для работы с хранилищем можно вызывать в любой части приложения, в том числе в обработчиках, [консольных командах](console.md) и [job в queue](queues.md). Вне обработчика передавайте полученный `ctx`. Пути отсчитываются от корня диска, поэтому `reports/monthly.csv` на диске `local` соответствует пути `storage/app/private/reports/monthly.csv`. Если путь начинается с `/` или содержит сегмент `..`, операция вернёт ошибку, соответствующую `fs.ErrInvalid`.
 
-Некоторые функции принимают сам диск, а не его имя. Например, так работает `web.DiskDownload`. Для таких вызовов можно получить диск по умолчанию через `storage.From(ctx)` или вызвать у него метод `Disk`, чтобы получить другой диск по имени (`storage.From(r).Disk("public")`).
+Некоторые функции принимают сам диск, а не его имя. Например, так работает `web.DiskDownload`. Для диска по умолчанию передайте `storage.From(r)`, а для диска с заданным именем — `storage.Use("public")`.
 
 <a name="on-demand-disks"></a>
 ### Диски по запросу
 
-Если нужного диска нет в конфигурации, например если каталог передали в консольную команду, создайте диск методом `Build` у результата `storage.From(ctx)`:
+Если нужного диска нет в конфигурации, например если каталог передали в консольную команду, создайте диск с помощью `storage.Build`:
 
 ```go
 import (
@@ -217,7 +217,7 @@ import (
 	"go.laravel.com/storage"
 )
 
-imports, err := storage.From(ctx).Build(config.LocalDisk{Root: "/var/imports"})
+imports, err := storage.Build(ctx, config.LocalDisk{Root: "/var/imports"})
 if err != nil {
 	return err
 }
@@ -358,14 +358,14 @@ return web.JSON(map[string]any{
 <a name="file-metadata"></a>
 ### Метаданные файлов
 
-Используйте `Size`, `LastModified` и `MimeType`, чтобы получить отдельные характеристики файла. Чтобы получить все три за один вызов, используйте метод диска `Metadata`. Метод `Metadata` возвращает `storage.Metadata` с полями `Size`, `ContentType` и `LastModified`:
+Используйте `Size`, `LastModified` и `MimeType`, чтобы получить отдельные характеристики файла. Чтобы получить все три за один вызов, используйте `Stat`. Функция `Stat` возвращает `storage.Metadata` с полями `Size`, `ContentType` и `LastModified`:
 
 ```go
 size, err := storage.Size(r, "reports/monthly.csv")
 modified, err := storage.LastModified(r, "reports/monthly.csv")
 mimeType, err := storage.MimeType(r, "reports/monthly.csv")
 
-metadata, err := storage.From(r).Metadata(r, "reports/monthly.csv")
+metadata, err := storage.Stat(r, "reports/monthly.csv")
 ```
 
 Тип MIME определяется по имени файла или берётся из сервиса хранения. Байты файла при этом не проверяются, поэтому не полагайтесь на `MimeType` при проверках безопасности.
