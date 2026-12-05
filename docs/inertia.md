@@ -28,6 +28,7 @@
 - [Шифрование истории](#history-encryption)
 - [Версии ассетов](#asset-versioning)
 - [Серверный рендеринг](#server-side-rendering)
+- [Просмотр запросов с помощью DevTools](#inspecting-requests-with-devtools)
 - [Тестирование страниц](#testing-pages)
     - [Assertion для вложенных props](#scoping-assertions)
     - [Тестирование частичной перезагрузки](#testing-partial-reloads)
@@ -1033,6 +1034,13 @@ INERTIA_SSR=true
 
 > [!NOTE]
 > При deploy в [Laravel Cloud](https://laravel.com/cloud) платформа может собрать и запустить за вас SSR-сервер Inertia. Управлять отдельным сервером не потребуется.
+
+<a name="inspecting-requests-with-devtools"></a>
+## Просмотр запросов с помощью DevTools
+
+В [расширении Inertia DevTools](https://inertiajs.com/docs/devtools) можно посмотреть, какие props и код состояния вернулись при переходе и какому маршруту соответствовал запрос. Чтобы начать запись, задайте `INERTIA_DEVTOOLS_ENABLED=true` в `.env` и перезапустите приложение. Откройте приложение по адресу `localhost` или `127.0.0.1`, затем выберите вкладку **Inertia** в инструментах разработчика браузера.
+
+Laravel ведёт запись только при `APP_ENV=local` и только если браузер подключается через loopback-интерфейс. Последние записи хранятся в памяти. Тела запросов и заголовки с учётными данными в них не попадают. Чтобы увидеть подробности на стороне клиента, например группировку переходов, запустите сервер разработки Vite.
 
 <a name="testing-pages"></a>
 ## Тестирование страниц
