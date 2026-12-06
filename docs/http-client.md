@@ -219,6 +219,12 @@ res, err := httpclient.BasicAuth("taylor@laravel.com", "secret").Get(r, "https:/
 res, err := httpclient.Header("X-Api-Key", "your-api-key").Get(r, "https://api.example.com/events")
 ```
 
+Некоторые сервисы помещают секрет прямо в путь URL. Так устроены, например, входящие webhook Discord и Slack. Вызовите `RedactURL`, чтобы в trace, отладочных записях log и сообщениях об ошибках сохранялись только схема и хост URL (например, `https://discord.com`), а путь не записывался:
+
+```go
+_, err := httpclient.RedactURL().JSON(message).EnsureSuccessful().Post(r, webhookURL)
+```
+
 В приложениях для production не храните ключи и token в исходном коде. В `services.New` прочитайте каждый ключ и каждый token из [своей настройки](configuration.md#your-own-settings) и сохраните в сервисах приложения:
 
 ```go

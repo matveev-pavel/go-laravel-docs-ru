@@ -282,7 +282,7 @@ head.Merge(r, head.Head{
 <meta name="twitter:image:alt" content="Introducing head metadata">
 ```
 
-Если на странице задано хотя бы одно поле Open Graph, например `Type`, для `og:title` и `og:description` по умолчанию берутся заголовок и описание страницы. Точно так же, если задано поле `TwitterCard`, теги Twitter по умолчанию берут значения из Open Graph. Чтобы задать для соцсетей другой текст, укажите тег в `Meta`. Запись в `Meta` всегда имеет приоритет над этими значениями по умолчанию, а теги Twitter используют заданные вами значения `og:title` или `og:description`.
+Если на странице задано хотя бы одно поле Open Graph, например `Type`, для `og:title` и `og:description` по умолчанию берутся заголовок и описание страницы. Точно так же, если задано поле `TwitterCard`, теги Twitter по умолчанию берут значения из Open Graph. Чтобы задать для соцсетей другой текст, укажите тег в `Meta`. Запись в `Meta` всегда имеет приоритет над этими значениями по умолчанию, а теги Twitter используют заданные вами значения `og:title`, `og:description` или `og:image`.
 
 ```go
 head.Merge(r, head.Head{Meta: map[string]string{"og:title": "Read this first"}})

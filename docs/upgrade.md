@@ -6,6 +6,29 @@
 
 ---
 
+<a name="unreleased"></a>
+## Ещё не выпущено
+
+### Изменения поведения и необязательные правки
+
+- **Fallback-маршруты обрабатывают только `GET` и `HEAD`.** Любой запрос с другим методом к неизвестному пути теперь получает `404`. Например, такой ответ вернётся при отправке формы на несуществующую страницу. Fallback-маршрут и его middleware не выполняются, поэтому `ValidateCSRFToken` больше не возвращает `419` на такие запросы. Для запросов с префиксом API ответ `404` приходит в формате JSON. Если fallback-маршрут должен принимать другие методы, например чтобы пересылать запросы в другое приложение, зарегистрируйте его через `route.Any("/{path...}", ..)`.
+- **Диски с путём монтирования обслуживаются обычными маршрутами.** Команда `route:list` теперь показывает каждый локальный диск с путём монтирования как `GET|HEAD|PUT /storage/{path...}` вместо fallback-маршрута с методом `ANY`. Имена маршрутов, например `storage.public`, остаются прежними.
+- **Уберите обход проверки CSRF у fallback-маршрута для веб-запросов (необязательно).** Если вы добавили `.Without(middleware.ValidateCSRFToken{})` к fallback-маршруту в `routes/web.go`, удалите этот вызов:
+
+```go
+// Before
+route.Fallback(func(*web.Request) *web.Response {
+	return web.Abort(http.StatusNotFound)
+}).Without(middleware.ValidateCSRFToken{})
+
+// After
+route.Fallback(func(*web.Request) *web.Response {
+	return web.Abort(http.StatusNotFound)
+})
+```
+
+---
+
 <a name="v0-2-0"></a>
 ## v0.2.0
 
