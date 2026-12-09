@@ -39,12 +39,15 @@
 <a name="your-user-type"></a>
 ### Тип пользователя
 
-Пользователь представлен [моделью](models.md) с полями `ID`, `Password`, в котором хранится [хеш](hashing.md) пароля, и `RememberToken`. Laravel обращается к этим полям по имени. В новых приложениях модель `User` в файле `models/user.go` выглядит так:
+Пользователь представлен [моделью](models.md), которая реализует интерфейс `auth.Authenticatable`. Её методы возвращают ID пользователя, [хеш](hashing.md) пароля и token для запоминания пользователя. В новых приложениях модель `User` в файле `models/user.go` выглядит так:
 
 ```go
 package models
 
-import "time"
+import (
+	"strconv"
+	"time"
+)
 
 type User struct {
 	ID              int64      `json:"id"`
@@ -55,6 +58,22 @@ type User struct {
 	RememberToken   *string    `json:"-"`
 	CreatedAt       time.Time  `json:"created_at"`
 	UpdatedAt       time.Time  `json:"updated_at"`
+}
+
+func (u User) AuthIdentifier() string {
+	return strconv.FormatInt(u.ID, 10)
+}
+
+func (u User) AuthPassword() string {
+	return u.Password
+}
+
+func (u User) AuthRememberToken() string {
+	if u.RememberToken == nil {
+		return ""
+	}
+
+	return *u.RememberToken
 }
 ```
 

@@ -6,12 +6,92 @@
 
 ---
 
-<a name="unreleased"></a>
-## Ещё не выпущено
+<a name="v0-3-0"></a>
+## v0.3.0
+
+### Несовместимые изменения API
+
+#### При несовпадении CSRF token возвращается `403` с `middleware.ErrCSRFTokenMismatch`
+
+`middleware.ValidateCSRFToken` теперь отклоняет запросы, в которых CSRF token отсутствует или не совпадает с ожидаемым. Он отвечает с кодом `403 Forbidden` и ошибкой `middleware.ErrCSRFTokenMismatch` и добавляет заголовок ответа `X-CSRF-Error: token-mismatch`. Раньше в таких случаях возвращался нестандартный код состояния `419 Page Expired`. Laravel также больше не подставляет «Page Expired» как текстовое описание кода `419`, поскольку в проекте стандарта IETF `draft-ietf-httpbis-pre-denied` коду `419` соответствует `Purpose Declined`.
+
+**Что искать:** `419` и `Page Expired` в каталогах `bootstrap/`, `handlers/` и `tests/`.
+
+Если вы обрабатываете формы Inertia с истёкшим сроком действия в `bootstrap/app.go`, проверяйте ошибку `middleware.ErrCSRFTokenMismatch` через `errors.Is` в `Errors.Render` (или `Errors.Respond`). Замените этой проверкой условие `res.Status == 419`, чтобы перенаправление не затронуло другие ответы с кодом `403`, например при отказе в доступе:
+
+```go
+func renderError(r *web.Request, err error) *web.Response {
+	if errors.Is(err, middleware.ErrCSRFTokenMismatch) && r.Header.Get("X-Inertia") != "" {
+		return web.Back().
+			WithStatus(http.StatusSeeOther).
+			With("status", "The page expired. Please try again.")
+	}
+
+	return nil
+}
+```
+
+Если код фронтенда проверял `status === 419`, например в listener для события `httpException` в Inertia или в обработчике `fetch`, теперь проверяйте заголовок ответа `X-CSRF-Error` (`headers["x-csrf-error"] === "token-mismatch"`).
+
+---
+
+#### Режим обслуживания удалён
+
+В Laravel больше нет режима обслуживания. Команды `down` и `up`, а также `laravel.IsDownForMaintenance` и `middleware.PreventRequestsDuringMaintenance` удалены. Глобальный middleware по умолчанию больше не читает файл режима обслуживания при каждом запросе.
+
+**Что искать:** `IsDownForMaintenance`, `PreventRequestsDuringMaintenance` и команды `down` или `up` в скриптах для deploy и в CI.
+
+Уберите `middleware.PreventRequestsDuringMaintenance{}`, если добавляли его в свой стек middleware. Удалите `down` и `up` из скриптов для deploy. Чтобы временно закрыть доступ к приложению на время deploy, используйте балансировщик нагрузки или средства хостинг-платформы.
+
+---
+
+#### Тип пользователя реализует `auth.Authenticatable`
+
+При аутентификации Laravel больше не ищет поля `ID`, `Password`, `RememberToken`, `Email` и `EmailVerifiedAt` по именам. Ваш тип пользователя теперь реализует `auth.Authenticatable`, а если приложение использует [подтверждение адреса электронной почты](verification.md) — ещё и `auth.MustVerifyEmail`. Компилятор проверяет наличие этих методов во всех местах кода, где выполняется вход пользователя. Если какого-то метода нет, сборка завершится ошибкой. Раньше это приводило к панике при первом входе. Исключение — `auth.RequireVerifiedEmail`. Он проверяет наличие `auth.MustVerifyEmail`, когда получает запрос от вошедшего пользователя, и вызывает панику, если тип пользователя не реализует этот интерфейс.
+
+**Что искать:** тип пользователя, который передаётся в `auth.Session`, `auth.ModelUsers` и `laravel.Users`. Обычно это `models.User`.
+
+Добавьте эти методы в `models/user.go` и импортируйте `strconv`:
+
+```go
+func (u User) AuthIdentifier() string {
+	return strconv.FormatInt(u.ID, 10)
+}
+
+func (u User) AuthPassword() string {
+	return u.Password
+}
+
+func (u User) AuthRememberToken() string {
+	if u.RememberToken == nil {
+		return ""
+	}
+
+	return *u.RememberToken
+}
+```
+
+Если приложение использует подтверждение адреса электронной почты, дополнительно реализуйте интерфейс `auth.MustVerifyEmail` для `User`:
+
+```go
+func (u User) HasVerifiedEmail() bool {
+	return u.EmailVerifiedAt != nil
+}
+
+func (u User) EmailForVerification() string {
+	return u.Email
+}
+```
+
+Оставьте у методов получатели по значению. С получателем-указателем тип значения не реализует интерфейс. Если поле `Password` имеет тип `*string`, как при [входе через сторонние сервисы](social-login.md), возвращайте `""` при нулевом указателе.
+
+`AuthIdentifier` должен возвращать то же строковое представление ID, что раньше давал вызов `fmt.Sprint` для поля `ID`. Иначе существующие сессии и cookie «Запомнить меня» перестанут сопоставляться с пользователями. Ту же строку возвращает `strconv.FormatInt` для ID типа `int64`.
+
+Laravel также больше не распознаёт логическое поле `EmailVerified` и поле `EmailVerifiedAt` типа `time.Time` или `sql.NullTime`. Какие бы поля вы ни использовали, теперь результат проверки определяет `HasVerifiedEmail`.
 
 ### Изменения поведения и необязательные правки
 
-- **Fallback-маршруты обрабатывают только `GET` и `HEAD`.** Любой запрос с другим методом к неизвестному пути теперь получает `404`. Например, такой ответ вернётся при отправке формы на несуществующую страницу. Fallback-маршрут и его middleware не выполняются, поэтому `ValidateCSRFToken` больше не возвращает `419` на такие запросы. Для запросов с префиксом API ответ `404` приходит в формате JSON. Если fallback-маршрут должен принимать другие методы, например чтобы пересылать запросы в другое приложение, зарегистрируйте его через `route.Any("/{path...}", ..)`.
+- **Fallback-маршруты обрабатывают только `GET` и `HEAD`.** Любой запрос с другим методом к неизвестному пути теперь получает `404`. Например, такой ответ вернётся при отправке формы на несуществующую страницу. Fallback-маршрут и его middleware не выполняются, поэтому `ValidateCSRFToken` больше не возвращает `403` на такие запросы. Для запросов с префиксом API ответ `404` приходит в формате JSON. Если fallback-маршрут должен принимать другие методы, например чтобы пересылать запросы в другое приложение, зарегистрируйте его через `route.Any("/{path...}", ..)`.
 - **Диски с путём монтирования обслуживаются обычными маршрутами.** Команда `route:list` теперь показывает каждый локальный диск с путём монтирования как `GET|HEAD|PUT /storage/{path...}` вместо fallback-маршрута с методом `ANY`. Имена маршрутов, например `storage.public`, остаются прежними.
 - **Уберите обход проверки CSRF у fallback-маршрута для веб-запросов (необязательно).** Если вы добавили `.Without(middleware.ValidateCSRFToken{})` к fallback-маршруту в `routes/web.go`, удалите этот вызов:
 

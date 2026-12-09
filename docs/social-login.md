@@ -139,6 +139,18 @@ type User struct {
 }
 ```
 
+`Password` теперь имеет тип `*string`, поэтому для пользователя без пароля `AuthPassword` возвращает `""`:
+
+```go
+func (u User) AuthPassword() string {
+	if u.Password == nil {
+		return ""
+	}
+
+	return *u.Password
+}
+```
+
 Форма входа по-прежнему работает для пользователей с паролем. Пользователь, зарегистрировавшийся через провайдера, сможет войти через форму, только когда задаст пароль через [сброс пароля](passwords.md).
 
 <a name="authentication"></a>

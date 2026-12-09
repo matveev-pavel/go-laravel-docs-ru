@@ -937,25 +937,34 @@ func (e *CardDeclined) Respond(r *web.Request) *web.Response {
 <a name="expired-pages"></a>
 ### Страницы с истёкшим сроком действия
 
-Если запрос не проходит [защиту от CSRF](csrf.md#how-laravel-protects-your-application), сервер отвечает `419 Page Expired`. Современные браузеры при работе по HTTPS проходят проверку источника запроса. При обычном HTTP или в старом браузере пользователь получит `419`, если сессия истекла, пока форма оставалась открытой. Защита от CSRF срабатывает до `inertia.Middleware`, поэтому Laravel рендерит встроенную страницу `419`, а клиент Inertia показывает её в модальном окне поверх формы.
+Если запрос не проходит [защиту от CSRF](csrf.md#how-laravel-protects-your-application), возникает ошибка с кодом `403` (`middleware.ErrCSRFTokenMismatch`). Современные браузеры при работе по HTTPS проходят проверку источника запроса. При обычном HTTP или в старом браузере проверка выявит несовпадение CSRF token, если сессия истекла, пока форма оставалась открытой. Защита от CSRF срабатывает до `inertia.Middleware`, поэтому Laravel рендерит встроенную страницу `403`, а клиент Inertia показывает её в модальном окне поверх формы.
 
-Чтобы пользователю было проще продолжить работу, перенаправьте его обратно к форме и покажите уведомление. Напишите функцию наподобие `finishError` ниже и назначьте её [функцией `Respond`](errors.md#adjusting-every-error-response) в опции `Errors` файла `bootstrap/app.go` (`Errors: web.Errors{Respond: finishError}`):
+Чтобы пользователю было проще продолжить работу, перенаправьте его обратно к форме и покажите уведомление. Напишите функцию наподобие `renderError` ниже и назначьте её [функцией `Render`](errors.md#rendering-errors) в опции `Errors` файла `bootstrap/app.go` (`Errors: web.Errors{Render: renderError}`):
 
 ```go
-func finishError(r *web.Request, res *web.Response, err error) *web.Response {
-	if res.Status == 419 && r.Header.Get("X-Inertia") != "" {
+import (
+	"errors"
+	"net/http"
+
+	"go.laravel.com/middleware"
+	"go.laravel.com/web"
+)
+
+func renderError(r *web.Request, err error) *web.Response {
+	if errors.Is(err, middleware.ErrCSRFTokenMismatch) && r.Header.Get("X-Inertia") != "" {
 		return web.Back().
 			WithStatus(http.StatusSeeOther).
 			With("status", "The page expired. Please try again.")
 	}
 
-	return res
+	return nil
 }
 ```
 
-Сохраните и проверку заголовка `X-Inertia`, и код состояния `303`:
+Сохраните все три части этой функции:
 
-- Проверка `X-Inertia` ограничивает перенаправление переходами через Inertia. Клиенты, ожидающие JSON, по-прежнему получают ответ `419` в JSON, а при отправке формы с другого сайта по-прежнему возвращается страница ошибки.
+- Проверка `middleware.ErrCSRFTokenMismatch` через `errors.Is` ограничивает обработку ошибками проверки CSRF token. Остальные ответы с кодом `403`, например при отказе в доступе, по-прежнему отображаются как обычно.
+- Проверка `X-Inertia` ограничивает перенаправление переходами через Inertia. Клиенты, ожидающие JSON, по-прежнему получают ответ `403` в JSON, а при отправке формы с другого сайта по-прежнему возвращается страница ошибки.
 - Код `303` указывает браузеру перейти по новому адресу запросом `GET`. Поскольку `inertia.Middleware` ещё не выполнялся, Laravel не преобразовал `302` в `303` для запросов `PUT`, `PATCH` и `DELETE`. При ответе `302` браузер повторил бы исходный HTTP-метод.
 
 При перенаправлении вызов `With` сохраняет уведомление как [одноразовые данные сессии](session.md#flash-data). Чтобы показать уведомление, прочитайте `status` из сессии в функции `share`. Целевая страница получает уведомление в `props.status`, минуя поле `flash`:
@@ -967,6 +976,19 @@ func share(r *web.Request) (inertia.Props, error) {
 		"status": r.Session().Get("status"),
 	}, nil
 }
+```
+
+Если вы хотите обработать истечение срока действия формы на фронтенде и оставить пользователя на странице с несохранёнными данными, подпишитесь на событие `httpException` Inertia в `resources/js/app.tsx` и проверьте заголовок `X-CSRF-Error`. Laravel отправляет его при несовпадении CSRF token:
+
+```tsx
+import { router } from "@inertiajs/react";
+
+router.on("httpException", (event) => {
+	if (event.detail.response.headers["x-csrf-error"] === "token-mismatch") {
+		event.preventDefault();
+		// Show a notice or dialog prompting the user to refresh...
+	}
+});
 ```
 
 <a name="history-encryption"></a>

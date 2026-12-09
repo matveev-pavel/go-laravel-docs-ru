@@ -19,7 +19,9 @@
 <a name="setting-up-verification"></a>
 ## Настройка подтверждения адреса
 
-Laravel читает адрес пользователя из поля `Email` вашей модели `User`, а время подтверждения — из поля `EmailVerifiedAt`. Когда пользователь подтверждает адрес, Laravel записывает время подтверждения в столбец `email_verified_at`. В новых приложениях оба поля уже есть в модели `User` в файле `models/user.go`, а миграция `users` создаёт столбец `email_verified_at`, допускающий NULL:
+Чтобы включить подтверждение адреса электронной почты, реализуйте в модели `User` интерфейс `auth.MustVerifyEmail` в дополнение к [`auth.Authenticatable`](authentication.md#your-user-type). Метод `HasVerifiedEmail` сообщает, подтвердил ли пользователь свой адрес, а `EmailForVerification` возвращает адрес, который нужно подтвердить.
+
+В новых приложениях поля `Email` и `EmailVerifiedAt` уже есть в модели `User` в файле `models/user.go`, а миграция `users` создаёт столбец `email_verified_at`, допускающий NULL. Если в вашем приложении этих методов ещё нет, добавьте оба в `models/user.go`:
 
 ```go
 package models
@@ -32,6 +34,14 @@ type User struct {
 	EmailVerifiedAt *time.Time `json:"email_verified_at"`
 	// ...
 }
+
+func (u User) HasVerifiedEmail() bool {
+	return u.EmailVerifiedAt != nil
+}
+
+func (u User) EmailForVerification() string {
+	return u.Email
+}
 ```
 
 Laravel отправляет ссылки для подтверждения через [почтовую систему](mail.md) на адрес, который возвращает метод `MailAddress` вашей модели `User`. Добавьте этот метод в модель `User` в файле `models/user.go`, как описано в разделе о [получателях](mail.md#recipients) в руководстве по почте:
@@ -42,7 +52,7 @@ func (u User) MailAddress() mail.Address {
 }
 ```
 
-Для подтверждения адреса электронной почты определите в `routes/web.go` три маршрута, защищённых `Authenticate`: страницу с уведомлением, где пользователь увидит просьбу проверить входящие письма, маршрут для повторной отправки письма и маршрут, который обработает переход по ссылке. Ограничьте частоту запросов к маршрутам повторной отправки и подтверждения, чтобы пользователь не мог завалить свой почтовый ящик письмами и никто не мог подобрать ссылку. Задайте каждому ограничению свой [bucket](rate-limiting.md#throttling-routes), чтобы пользователь мог открыть последнюю ссылку даже после того, как запросил шесть новых:
+Для подтверждения адреса электронной почты определите в `routes/web.go` три маршрута, защищённых `Authenticate`: страницу с уведомлением, где пользователь увидит просьбу проверить входящие письма, маршрут для повторной отправки письма и маршрут, который обработает переход по ссылке. Ограничьте частоту запросов к маршрутам повторной отправки и подтверждения, чтобы пользователь не мог завалить свой почтовый ящик письмами и никто не мог подобрать ссылку. Задайте каждому ограничению свой [счётчик](rate-limiting.md#throttling-routes), чтобы пользователь мог открыть последнюю ссылку даже после того, как запросил шесть новых:
 
 ```go
 import (
@@ -69,7 +79,7 @@ Laravel находит страницу с уведомлением и марш�
 <a name="sending-verification-links"></a>
 ## Отправка ссылок для подтверждения
 
-Отправьте первую ссылку сразу после регистрации, передав нового пользователя в `auth.SendVerificationLink`. Этот обработчик регистрации создаёт пользователя, выполняет вход этого пользователя и отправляет ссылку:
+Отправьте первую ссылку сразу после регистрации, передав нового пользователя в `auth.SendVerificationLink`. Этот обработчик регистрации создаёт пользователя, выполняет его вход и отправляет ссылку:
 
 ```go
 package registrations
@@ -144,7 +154,7 @@ import (
 
 func Notice(r *web.Request) *web.Response {
 	user := r.User[models.User]()
-	if user.EmailVerifiedAt != nil {
+	if user.HasVerifiedEmail() {
 		return auth.RedirectIntended("/dashboard")
 	}
 
@@ -153,7 +163,7 @@ func Notice(r *web.Request) *web.Response {
 
 func Resend(r *web.Request) *web.Response {
 	user := r.User[models.User]()
-	if user.EmailVerifiedAt != nil {
+	if user.HasVerifiedEmail() {
 		return auth.RedirectIntended("/dashboard")
 	}
 
@@ -245,10 +255,10 @@ route.Middleware(auth.Authenticate{}, auth.RequireVerifiedEmail{}).Group(func(ro
 
 `RequireVerifiedEmail` перенаправляет пользователя с неподтверждённым адресом на страницу `verification.notice`. Когда пользователь переходит по ссылке для подтверждения, `RedirectIntended` в вашем обработчике `Verify` возвращает его на страницу, которую он запросил изначально. Если запрос предполагает ответ в формате JSON, middleware вернёт ответ с кодом `403`.
 
-Чтобы узнать в своём коде, подтвердил ли пользователь адрес электронной почты, проверьте его поле `EmailVerifiedAt`:
+Чтобы узнать в своём коде, подтвердил ли пользователь адрес электронной почты, вызовите метод `HasVerifiedEmail`:
 
 ```go
-if user.EmailVerifiedAt == nil {
+if !user.HasVerifiedEmail() {
 	// ...
 }
 ```
@@ -256,7 +266,7 @@ if user.EmailVerifiedAt == nil {
 <a name="changing-the-email"></a>
 ## Смена адреса электронной почты пользователя
 
-Когда пользователь меняет адрес электронной почты, сбросьте `email_verified_at` в той же операции обновления и отправьте ссылку для подтверждения на новый адрес:
+Когда пользователь меняет адрес электронной почты, сбросьте `email_verified_at` в той же операции обновления и отправьте новую ссылку для подтверждения на новый адрес:
 
 ```go
 package profile
@@ -363,7 +373,7 @@ func (m VerifyYourEmail) Build() mail.Message {
 
 func Resend(r *web.Request) *web.Response {
 	user := r.User[models.User]()
-	if user.EmailVerifiedAt != nil {
+	if user.HasVerifiedEmail() {
 		return auth.RedirectIntended("/dashboard")
 	}
 
