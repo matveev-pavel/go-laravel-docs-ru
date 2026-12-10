@@ -315,13 +315,15 @@ Logger: slog.New(web.LogHandler(slog.NewJSONHandler(os.Stdout, nil))),
 <a name="sentry"></a>
 ### Sentry
 
-Чтобы отправлять ошибки в [Sentry](https://sentry.io), добавьте в приложение SDK Sentry для Go и его обработчик для `slog`:
+Чтобы отправлять ошибки и записи log в [Sentry](https://sentry.io), добавьте в приложение SDK Sentry для Go, его обработчик для `slog` и модуль для OpenTelemetry:
 
 ```shell
-go get github.com/getsentry/sentry-go github.com/getsentry/sentry-go/slog
+go get github.com/getsentry/sentry-go \
+    github.com/getsentry/sentry-go/slog \
+    github.com/getsentry/sentry-go/otel
 ```
 
-Затем инициализируйте Sentry и зарегистрируйте его обработчик log для ошибок через опцию `LogHandler` в `bootstrap/app.go`:
+Затем инициализируйте Sentry и зарегистрируйте его обработчик для `slog` через опцию `LogHandler` в `bootstrap/app.go`:
 
 ```go
 package bootstrap
@@ -332,16 +334,19 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
+	sentryotel "github.com/getsentry/sentry-go/otel"
 	sentryslog "github.com/getsentry/sentry-go/slog"
 
 	laravel "go.laravel.com"
 	"go.laravel.com/config"
+	"go.laravel.com/log"
 	"go.laravel.com/web"
 )
 
 func Options() laravel.Options {
 	return laravel.Options{
 		LogHandler: errorTracking,
+		Errors:     web.Errors{Report: reportError},
 
 		// ...
 	}
@@ -355,39 +360,31 @@ func errorTracking(next slog.Handler, env *config.Env) (slog.Handler, error) {
 		Dsn:         env.String("SENTRY_DSN", ""),
 		Environment: env.String("APP_ENV", "production"),
 		Transport:   transport,
+		Integrations: func(integrations []sentry.Integration) []sentry.Integration {
+			return append(integrations, sentryotel.NewOtelIntegration())
+		},
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	errors := sentryslog.Option{
-		LogLevel: []slog.Level{slog.LevelError},
+	logs := sentryslog.Option{
+		LogLevel: []slog.Level{slog.LevelInfo, slog.LevelWarn, slog.LevelError},
 	}.NewSentryHandler(context.Background())
 
-	return slog.NewMultiHandler(next, web.LogHandler(errors)), nil
+	return slog.NewMultiHandler(next, web.LogHandler(logs)), nil
 }
 ```
 
-Инициализируйте Sentry в `LogHandler`, а не в `services.New`. Laravel создаёт logger раньше, чем сервисы приложения, а обработчик Sentry отправляет записи через клиент, который был доступен в момент его создания. Функция получает значения из файла `.env` и читает `SENTRY_DSN` оттуда. Если `SENTRY_DSN` пуста, например при разработке или в тестах, Sentry ничего не отправляет. Если `SENTRY_DSN` недействительна, приложение не запустится.
+Инициализируйте Sentry в `LogHandler`, а не в `services.New`: Laravel создаёт logger раньше, чем сервисы приложения. Если `SENTRY_DSN` пуста, например при разработке или в тестах, Sentry ничего не отправляет. Если обернуть обработчик Sentry для `slog` в `web.LogHandler`, каждая запись log получит ID запроса, сведения о команде, job или задаче, а также все [значения контекста](#adding-context).
 
-Обработчик ошибок записывает все серверные ошибки на уровне `error`, поэтому они попадают в Sentry как записи log вместе с ошибками, которые вы записываете сами. Если обернуть обработчик Sentry в `web.LogHandler`, каждая запись получит ID запроса, сведения о job или задаче, а также [значения, добавленные вами в контекст запроса](#adding-context).
-
-Чтобы в Sentry для каждой серверной ошибки также создавалась карточка с трассировкой стека, отправляйте ошибку из [hook Report](errors.md#reporting-errors). Laravel вызывает этот hook для каждой серверной ошибки, о которой сообщает запрос, `r.Report` или `laravel.Report`, а также для ошибки, из-за которой не удалось выполнить команду, job из queue или задачу по расписанию. Этот hook помечает ошибку ID запроса и значениями, которые вы добавили в его контекст:
+Обработчик Sentry для `slog` только сохраняет записи log и не создаёт карточки. Чтобы в Sentry для каждого сбоя, о котором сообщило приложение, создавалась карточка, передавайте ошибки из [hook Report](errors.md#reporting-errors), настроенного выше:
 
 ```go
-package bootstrap
-
-import (
-	"context"
-
-	"github.com/getsentry/sentry-go"
-
-	"go.laravel.com/log"
-	"go.laravel.com/web"
-)
-
 func reportError(ctx context.Context, err error) {
-	sentry.WithScope(func(scope *sentry.Scope) {
+	hub := sentry.CurrentHub()
+
+	hub.WithScope(func(scope *sentry.Scope) {
 		if id := web.RequestID(ctx); id != "" {
 			scope.SetTag("request_id", id)
 		}
@@ -395,9 +392,9 @@ func reportError(ctx context.Context, err error) {
 			scope.SetTag(attr.Key, attr.Value.String())
 		}
 
-		sentry.CaptureException(err)
+		hub.Client().CaptureException(err, &sentry.EventHint{Context: ctx}, scope)
 	})
 }
 ```
 
-Затем установите hook в `bootstrap/app.go` через `Errors: web.Errors{Report: reportError}`. Синхронный транспорт отправляет в Sentry данные для каждой карточки до того, как hook вернёт управление. Поэтому ошибка не потеряется, даже если deploy остановит сервер сразу после этого. Чтобы экспортировать в Sentry ещё и trace, см. раздел о [Sentry](tracing.md#sentry) в руководстве по трассировке.
+Передайте `ctx` в `EventHint`. Тогда при [экспорте trace в Sentry](tracing.md#sentry) интеграция OpenTelemetry сможет связать каждую карточку с trace запроса, команды или job, завершившихся ошибкой. С `NewHTTPSyncTransport` отправка данных каждой карточки завершается до возврата из hook, поэтому ошибки не потеряются при остановке приложения или при deploy.
