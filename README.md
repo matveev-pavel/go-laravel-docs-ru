@@ -2,7 +2,7 @@
 
 Неофициальный русский перевод документации [Laravel Go](https://laravel.com/go/docs/installation). Читать удобнее на сайте: <https://matveev.tech/laravel-go/>.
 
-Перевод сделан по ветке `0.x` репозитория [laravel/go-framework](https://github.com/laravel/go-framework), <!-- upstream -->commit [`5e48a71`](https://github.com/laravel/go-framework/commit/5e48a717710ef14523714898d9108fbc482032b4) от 9 декабря 2026<!-- /upstream -->. Если перевод и оригинал расходятся, верен оригинал.
+Перевод сделан по ветке `0.x` репозитория [laravel/go-framework](https://github.com/laravel/go-framework), <!-- upstream -->commit [`b3c6e6a`](https://github.com/laravel/go-framework/commit/b3c6e6af805d1bd6c183a02cc31bcbf7c30a9762) от 10 декабря 2026<!-- /upstream -->. Если перевод и оригинал расходятся, верен оригинал.
 
 ## Как предложить правку
 

@@ -56,7 +56,7 @@ SESSION_ENCRYPT=false
 <a name="the-database-session-table"></a>
 ### Таблица сессий в базе данных
 
-Драйвер `database` хранит сессии в таблице `sessions`. В новых приложениях эта таблица создаётся в начальной миграции вместе с таблицей `users`. Если в вашем приложении её ещё нет, сгенерируйте [миграцию](migrations.md). Команда `make:migration` также добавит её в список `All` в файле `database/migrations/migrations.go`:
+Драйвер `database` хранит сессии в таблице `sessions`. В новых приложениях есть миграция, которая создаёт эту таблицу. Если в вашем приложении её ещё нет, сгенерируйте [миграцию](migrations.md). Команда `make:migration` также добавит её в список `All` в файле `database/migrations/migrations.go`:
 
 ```shell
 laravel make:migration create_sessions_table

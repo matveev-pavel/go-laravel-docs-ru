@@ -151,6 +151,7 @@ return schema.Drop(ctx, "legacy_posts")
 | `Timestamp` | Момент времени, который Laravel записывает в UTC. В PostgreSQL это `timestamp`, в MySQL, MariaDB и SQLite — `datetime` |
 | `Timestamps()` | Метки времени `created_at` и `updated_at`, допускающие NULL |
 | `SoftDeletes()` | Метка времени `deleted_at`, допускающая NULL |
+| `TimestampTZ`, `TimestampsTZ()`, `SoftDeletesTZ()` | Те же столбцы с часовым поясом. В PostgreSQL это `timestamp with time zone`, в других СУБД тип совпадает с `Timestamp` |
 | `Year` | Год |
 | `Binary` | Двоичные данные |
 | `UUID`, `ULID` | UUID или ULID |
@@ -174,7 +175,7 @@ return schema.Drop(ctx, "legacy_posts")
 | `IPAddress` | `netip.Addr` из `net/netip` |
 | `JSON`, `JSONB` | Ваш тип в [`db.JSON`](database.md#json-columns-and-types-of-your-own), либо `string` или `[]byte` |
 | `Date` | [`date.Date`](time.md#calendar-dates) или `time.Time` |
-| `DateTime`, `Timestamp` и столбцы, которые добавляют `Timestamps()` и `SoftDeletes()` | `time.Time` |
+| `DateTime`, `Timestamp`, `TimestampTZ` и столбцы, которые добавляют `Timestamps()`, `SoftDeletes()` и их варианты с `TZ` | `time.Time` |
 | `Time`, `TimeTZ` | `string` |
 | `Year` | `int64` |
 | `Binary` | `[]byte` |
