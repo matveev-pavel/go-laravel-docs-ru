@@ -60,7 +60,7 @@ HTML-форма отправляет token в скрытом поле `_token`. 
 <a name="javascript-and-inertia"></a>
 ### JavaScript и Inertia
 
-Middleware `ValidateCSRFToken` из группы `web` записывает CSRF token в cookie `XSRF-TOKEN`. Axios и [Inertia](inertia.md) читают это cookie и автоматически отправляют его значение обратно в заголовке `X-XSRF-TOKEN`.
+Middleware `ValidateCSRFToken` в группе `web` передаёт CSRF token в cookie `XSRF-TOKEN`. Axios и [Inertia](inertia.md) читают это cookie и автоматически отправляют его значение обратно в заголовке `X-XSRF-TOKEN`.
 
 Некоторые клиенты, например встроенная в браузер функция `fetch`, не читают это cookie. В таких случаях передавайте token в заголовке `X-CSRF-TOKEN`. Сначала выведите token в теге `<meta>` в представлении макета с помощью `csrfToken`:
 
