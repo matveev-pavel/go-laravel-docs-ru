@@ -4,6 +4,8 @@
 - [Создание пакета](#creating-a-package)
 - [Метод Register](#the-register-method)
     - [Что может добавить пакет](#what-a-package-can-add)
+    - [Регистрация дополнительных пакетов](#registering-additional-packages)
+    - [Свои конструкторы для регистрации](#custom-registrar-builders)
 - [Установка пакета](#installing-a-package)
     - [Добавление модуля](#adding-the-module)
     - [Добавление пакета в список](#listing-the-package)
@@ -90,6 +92,7 @@ func (q *Quotes) Random() string {
 | Метод | Что добавляет | Соответствие в `laravel.Options` |
 | --- | --- | --- |
 | `Env()`, `Config()` | Ничего. Они возвращают окружение, из которого пакет читает [свои настройки](#configuration), и итоговую конфигурацию приложения. | `Env`, `Config` |
+| `Packages` | [Дополнительные пакеты](#registering-additional-packages), которые поставляются с вашим пакетом | `Packages` |
 | `Services` | [Сервисы](#services) пакета, которые его job и обработчики приложения находят через контекст | `Services` |
 | `Web`, `API`, `Bare` | [Маршруты](#routes) в группе веб-маршрутов или API либо отдельные маршруты без префикса и middleware группы | `Routes.Web`, `Routes.API`, `Routes.Bare` |
 | `Channels` | Правила, определяющие, кто может подписываться на [каналы broadcasting](#routes) пакета | `Routes.Channels` |
@@ -109,6 +112,125 @@ func (q *Quotes) Random() string {
 | `SearchEngine` | [Поисковый движок](search.md#custom-engines), который выбирают через `SEARCH_ENGINE` | `SearchEngines` |
 
 Если пакет добавляет хранилище, задайте ему имя, например `vault`. Приложение выбирает его той же настройкой, что и встроенные хранилища Laravel, например `CACHE_STORE=vault`.
+
+<a name="registering-additional-packages"></a>
+### Регистрация дополнительных пакетов
+
+Крупный пакет часто делят на несколько небольших, каждый со своей функцией. В его состав также могут входить вспомогательные пакеты, которые приложению не нужно подключать по одному. Например, пакет мониторинга может вынести health check и отслеживание доступности в отдельные пакеты, оставив приложению одну точку входа для установки. Зарегистрировать эти дочерние пакеты можно в методе `Register` своего пакета через `app.Packages`:
+
+```go
+package monitoring
+
+import (
+	laravel "go.laravel.com"
+
+	"github.com/example/monitoring/health"
+	"github.com/example/monitoring/uptime"
+)
+
+type Monitoring struct{}
+
+func New() *Monitoring {
+	return &Monitoring{}
+}
+
+func (m *Monitoring) Register(app *laravel.Registrar) error {
+	app.Packages(health.New(), uptime.New())
+
+	return nil
+}
+```
+
+Приложению достаточно указать `monitoring.New()` в `bootstrap/app.go`. Сразу после выполнения метода `Register` родительского пакета Laravel вызывает этот метод у каждого дочернего пакета в указанном порядке. Если при запуске ошибка возникнет в дочернем пакете, Laravel укажет, в каком именно. Дочерние пакеты тоже могут регистрировать дополнительные пакеты. Для каждого типа добавленного пакета метод регистрации вызывается не более одного раза. Если два пакета подключают один и тот же общий пакет или приложение уже указало его в `Options.Packages`, Laravel пропускает повторную регистрацию.
+
+<a name="custom-registrar-builders"></a>
+### Свои конструкторы для регистрации
+
+Иногда пакет нужно сделать расширяемым, чтобы другие пакеты или приложение могли дополнять его при запуске. Например, пакет для health check может позволить приложению и другим пакетам регистрировать свои проверки, подобно тому как Laravel позволяет пакетам добавлять маршруты через `app.Web` или команды через `app.Commands`.
+
+В `Register` или `Options.Register` вызов `laravel.Builder[T](app)` возвращает указатель `*T`, по которому можно изменить значение. При первом вызове значение создаётся через `new(T)`. Чтобы вызывающему коду было проще работать с пакетом, оберните `laravel.Builder` в helper и разместите его рядом с helper `From`:
+
+```go
+package health
+
+import (
+	"context"
+
+	laravel "go.laravel.com"
+)
+
+type Check struct {
+	Name string
+	Run  func() bool
+}
+
+type Checks struct {
+	checks []Check
+}
+
+func (c *Checks) Add(name string, run func() bool) *Checks {
+	c.checks = append(c.checks, Check{Name: name, Run: run})
+
+	return c
+}
+
+func (c *Checks) Failing() []string {
+	var failed []string
+	for _, check := range c.checks {
+		if !check.Run() {
+			failed = append(failed, check.Name)
+		}
+	}
+
+	return failed
+}
+
+// For returns the application's Checks builder during startup registration...
+func For(app *laravel.Registrar) *Checks {
+	return laravel.Builder[Checks](app)
+}
+
+// From returns the registered Checks from ctx...
+func From(ctx context.Context) *Checks {
+	return laravel.ServicesOf[*Checks](ctx)
+}
+```
+
+Другие пакеты и приложение могут вызывать `health.For(app)` в своём методе `Register` или в callback `Options.Register`:
+
+```go
+func (q *QueuePackage) Register(app *laravel.Registrar) error {
+	health.For(app).Add("queue", func() bool { return true })
+
+	return nil
+}
+```
+
+```go
+// bootstrap/app.go (in the consuming application)
+laravel.Options{
+	Register: func(app *laravel.Registrar) error {
+		health.For(app).Add("disk", func() bool { return true })
+
+		return nil
+	},
+}
+```
+
+После регистрации всех пакетов и выполнения callback `Options.Register` Laravel регистрирует каждый конструктор как сервис типа `*T` (если в `Options.Register` значение типа `*T` явно не заменили через `app.Services`). Затем обработчики, job и команды могут получить этот сервис через helper `From`:
+
+```go
+func Show(r *web.Request) *web.Response {
+	if len(health.From(r).Failing()) > 0 {
+		return web.Abort(http.StatusServiceUnavailable)
+	}
+
+	return web.Text("OK")
+}
+```
+
+> [!NOTE]
+> Laravel регистрирует конструктор как сервис, только если при регистрации вызвали `laravel.Builder[T](app)`. Вызовите `health.For(app)` в методе `Register` своего пакета. Тогда `health.From(r)` будет работать, даже если приложение не зарегистрировало ни одной проверки.
 
 <a name="installing-a-package"></a>
 ## Установка пакета
@@ -175,7 +297,7 @@ func (q *Quotes) Register(app *laravel.Registrar) error {
 	env := app.Env()
 	cfg := Config{
 		Header: env.Bool("INSPIRE_HEADER", true),
-		Quotes: strings.FieldsFunc(env.String("INSPIRE_QUOTES", ""), func(c rune) bool {
+		Quotes: strings.FieldsFunc(env.String("INSPIRE_QUOTES"), func(c rune) bool {
 			return c == '|'
 		}),
 	}
