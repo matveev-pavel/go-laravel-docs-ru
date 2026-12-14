@@ -47,7 +47,7 @@ func (f *NewPost) Rules() validation.Rules {
 }
 
 func Index(r *web.Request) *web.Response {
-	posts, err := model.Query[models.Post]().Latest("created_at").Get(r)
+	posts, err := model.Query[models.Post]().Latest().Get(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -56,7 +56,7 @@ func Index(r *web.Request) *web.Response {
 }
 
 func Show(r *web.Request) *web.Response {
-	post, err := model.FromRoute[models.Post](r, "post")
+	post, err := model.FromRoute[models.Post](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -75,13 +75,13 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return web.RedirectRoute("posts.show", "post", &post)
+	return web.RedirectRoute("posts.show", &post)
 }
 ```
 
 Каждый обработчик читает из запроса только то, что ему нужно:
 
-- `Show` находит [пост, указанный в пути маршрута](models.md#finding-a-model-from-a-route) (например, пост с ID 42 для `/posts/42`). Если поста с таким ID нет, `model.FromRoute` возвращает ошибку, а `web.Fail` отвечает страницей с кодом `404`.
+- `Show` находит [пост, указанный в пути маршрута](models.md#finding-a-model-from-a-route) (например, пост с ID 42 для `/posts/42`). Если в маршруте указан параметр `{article}` вместо `{post}`, передайте его имя явно: `model.FromRoute[models.Post](r, "article")`. Если поста с таким ID нет, `web.Fail` отвечает страницей с кодом `404`.
 - `Store` [валидирует](validation.md) данные формы и записывает их в структуру `NewPost`. Если данные некорректны, `web.Fail` возвращает пользователя к форме с сообщениями об ошибках. Если данные корректны, `Store` создаёт пост и перенаправляет пользователя на его страницу.
 
 Когда обработчик получает ошибку, например при неудачном запросе к базе данных, он возвращает `web.Fail(err)`. Laravel [преобразует](errors.md) ошибку в ответ, например в страницу ошибки. Если ошибка серверная, Laravel также сообщает о ней. Если обработчику нужно вернуть определённый код состояния, например `403` для пользователя, у которого нет права просматривать пост, он возвращает `web.Abort(http.StatusForbidden)`. Подробнее см. раздел [«Ошибки HTTP»](errors.md#http-errors) руководства по обработке ошибок.
@@ -108,7 +108,11 @@ func Web(route *routing.Router, cfg *config.Config) {
 }
 ```
 
-Имя маршрута позволяет ссылаться на него из других частей приложения без повторения пути. Например, `urls.Route(r, "posts.show", "post", &post)` возвращает URL поста (`http://example.com/posts/42`). Подробнее см. раздел об [именованных маршрутах](routing.md#named-routes) в руководстве по маршрутизации.
+Имя маршрута позволяет ссылаться на него из других частей приложения без повторения пути. Например, `urls.Route(r, "posts.show", &post)` возвращает URL поста (`http://example.com/posts/42`).
+
+У маршрута `posts.show` только один параметр, поэтому его имя можно опустить. Чтобы указать его явно, вызовите `urls.Route(r, "posts.show", "post", &post)` или `web.RedirectRoute("posts.show", "post", &post)`.
+
+Если у маршрута несколько параметров, Laravel может сопоставить каждую модель с нужным параметром по имени. Например, чтобы получить URL для `/users/{user}/posts/{post}`, вызовите `urls.Route(r, "users.posts.show", &user, &post)`. Как явно указать имена нескольких параметров, описано в разделе об [именованных маршрутах](routing.md#named-routes) в руководстве по маршрутизации.
 
 Некоторые обработчики должны запускаться только для определённых пользователей. Например, создавать посты могут только вошедшие пользователи. Чтобы проверить запрос перед вызовом обработчика, назначьте его маршруту [middleware](middleware.md#assigning-middleware-to-routes). Например, `auth.Authenticate` перенаправляет гостей на страницу входа:
 
@@ -129,7 +133,7 @@ route.Post("/posts", posts.Store).Name("posts.store").Middleware(auth.Authentica
 
 | Вызов | Что возвращает |
 | --- | --- |
-| `model.FromRoute[models.Post](r, "post")` | Модель, указанную в [параметре маршрута](models.md#finding-a-model-from-a-route), либо ошибку, которая приводит к ответу с кодом `404`. |
+| `model.FromRoute[models.Post](r)` | Модель, указанную в [параметре маршрута](models.md#finding-a-model-from-a-route), либо ошибку, которая приводит к ответу с кодом `404`. |
 | `r.User[models.User]()` | [Вошедшего пользователя](authentication.md#retrieving-the-logged-in-user) или nil для гостя. |
 | `r.Validate[NewPost]()` | Данные из тела запроса в виде вашей структуры после [валидации](validation.md). |
 | `r.Query[PostFilters]()` | Данные из [строки запроса](requests.md#query-string-input) в виде вашей структуры. |
@@ -178,7 +182,7 @@ func Update(r *web.Request) *web.Response {
 }
 ```
 
-Поскольку в запрос встроен `*http.Request`, у него можно вызывать стандартные методы, например `r.FormValue`. Для чтения входных данных лучше использовать `r.Validate` и методы, перечисленные выше, чем вызывать `r.FormValue` или самостоятельно разбирать `r.Body`. Стандартные методы возвращают пустое значение или ошибку, которую обработчик должен сам преобразовать в ответ. Пользователь, который ввёл некорректные данные, так и не узнаёт, что пошло не так. При вызове `r.Validate` ошибки возвращаются в форму после перенаправления, а клиент, работающий с JSON, получает их в том же формате.
+Поскольку в запрос встроен `*http.Request`, у него можно вызывать стандартные методы, например `r.FormValue`. Для чтения входных данных лучше использовать `r.Validate` и методы, перечисленные выше, чем вызывать `r.FormValue` или самостоятельно разбирать `r.Body`. Стандартные методы возвращают пустое значение или ошибку, которую обработчик должен сам преобразовать в ответ, поэтому пользователь, который ввёл некорректные данные, так и не узнает, что пошло не так. При вызове `r.Validate` ошибки возвращаются в форму после перенаправления, а клиент, работающий с JSON, получает их в виде JSON.
 
 <a name="handlers-with-dependencies"></a>
 ## Обработчики с зависимостями

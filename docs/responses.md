@@ -152,7 +152,7 @@ import (
 )
 
 func Show(r *web.Request) *web.Response {
-	post, err := model.FromRoute[models.Post](r, "post")
+	post, err := model.FromRoute[models.Post](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -209,7 +209,7 @@ func Store(r *web.Request) *web.Response {
 }
 
 func Destroy(r *web.Request) *web.Response {
-	post, err := model.FromRoute[models.Post](r, "post")
+	post, err := model.FromRoute[models.Post](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -225,7 +225,7 @@ func Destroy(r *web.Request) *web.Response {
 Чтобы сообщить клиенту, где находится новый пост, добавьте заголовок `Location` с URL поста. Функция [`urls.Route`](urls.md#models-and-your-own-types) строит URL по имени маршрута и самому посту:
 
 ```go
-link, err := urls.Route(r, "posts.show", "post", &post)
+link, err := urls.Route(r, "posts.show", &post)
 if err != nil {
 	return web.Fail(err)
 }
@@ -336,18 +336,39 @@ func Update(r *web.Request) *web.Response {
 <a name="redirecting-to-routes"></a>
 ### Перенаправление на маршрут
 
-Чтобы перенаправить пользователя на один из [именованных маршрутов](routing.md#named-routes) приложения, верните `web.RedirectRoute` с именем маршрута. Если путь маршрута изменится, перенаправление будет вести на новый путь. После имени маршрута передайте его параметры парами «имя, значение». Например, обработчик, который создаёт пост, может перенаправить пользователя на страницу нового поста:
+Чтобы перенаправить пользователя на один из [именованных маршрутов](routing.md#named-routes) приложения, верните `web.RedirectRoute` с именем маршрута. Если путь маршрута изменится, перенаправление будет вести на новый путь. Например, обработчик, который создаёт пост, может перенаправить пользователя на страницу нового поста:
 
 ```go
-return web.RedirectRoute("posts.show", "post", &post)
+return web.RedirectRoute("posts.show", &post)
 ```
 
-Laravel подставляет в параметр `post` ID поста или его slug, если slug указан в маршруте (например, `/posts/{post:slug}`). Подробнее об этом в разделе [о моделях и собственных типах](urls.md#models-and-your-own-types) руководства по генерации URL.
+Имя параметра можно указать явно, как в `return web.RedirectRoute("posts.show", "post", &post)`. Laravel подставляет в параметр `post` ID поста или его slug, если slug указан в маршруте (например, `/posts/{post:slug}`). Подробнее об этом в разделе [о моделях и собственных типах](urls.md#models-and-your-own-types) руководства по генерации URL.
+
+Для перенаправления на `/posts/{post}/comments/{comment}` можно передать `Post` и `Comment` напрямую:
+
+```go
+return web.RedirectRoute("comments.show", &post, &comment)
+```
+
+Если хотите указать имена параметров, передавайте каждое имя сразу перед соответствующим значением:
+
+```go
+return web.RedirectRoute("comments.show", "post", &post, "comment", &comment)
+```
+
+Как и `urls.Route`, `web.RedirectRoute` принимает [map типа `urls.Params`](urls.md#route-parameters):
+
+```go
+return web.RedirectRoute("comments.show", urls.Params{
+	"post":    &post,
+	"comment": &comment,
+})
+```
 
 Чтобы добавить к перенаправлению параметры строки запроса, например активную вкладку или фильтр, вызовите `WithQuery` и передайте `url.Values`. Чтобы браузер прокрутил целевую страницу до нужного раздела, например до комментариев к посту, вызовите `WithFragment`. В этом примере перенаправление ведёт на `/posts/42?tab=comments#reply`:
 
 ```go
-return web.RedirectRoute("posts.show", "post", &post).
+return web.RedirectRoute("posts.show", &post).
 	WithQuery(url.Values{"tab": {"comments"}}).
 	WithFragment("reply")
 ```

@@ -36,7 +36,7 @@
 <a name="introduction"></a>
 ## Введение
 
-При разработке одностраничного приложения обычно приходится поддерживать два отдельных приложения: JSON API на сервере и клиентскую часть, которая отвечает за маршрутизацию и загрузку данных. С [Inertia](https://inertiajs.com) можно обойтись без API. Вы определяете маршруты и обработчики так же, как для [представлений](views.md) с серверным рендерингом, а каждый обработчик рендерит компонент страницы на React, Vue или Svelte и передаёт ему нужные props.
+При разработке одностраничного приложения обычно приходится поддерживать два отдельных приложения: JSON API на сервере и клиентскую часть, которая отвечает за маршрутизацию и загрузку данных. С [Inertia](https://laravel.com/inertia) можно обойтись без API. Вы определяете маршруты и обработчики так же, как для [представлений](views.md) с серверным рендерингом, а каждый обработчик рендерит компонент страницы на React, Vue или Svelte и передаёт ему нужные props.
 
 Например, обработчик в `handlers/posts/posts.go` загружает пост и передаёт его компоненту `Posts/Show`:
 
@@ -52,7 +52,7 @@ import (
 )
 
 func Show(r *web.Request) *web.Response {
-	post, err := model.FromRoute[models.Post](r, "post")
+	post, err := model.FromRoute[models.Post](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -83,7 +83,7 @@ export default function Show({ post }: { post: Post }) {
 Поддержка Inertia встроена в Laravel и доступна в пакете `inertia`. В [новых приложениях](installation.md) уже настроены React, TypeScript, Tailwind и [Vite](vite.md) и подключён middleware Inertia, поэтому можно сразу [рендерить страницы](#rendering-pages).
 
 > [!NOTE]
-> В этом руководстве описаны интеграция Inertia с Laravel и самые распространённые возможности Inertia. Подробности о возможностях на стороне клиента, таких как постоянные макеты, программные переходы, управление прокруткой и адаптеры для Vue или Svelte, см. в [документации Inertia](https://inertiajs.com/docs/v3).
+> В этом руководстве описаны интеграция Inertia с Laravel и самые распространённые возможности Inertia. Подробности о возможностях на стороне клиента, таких как постоянные макеты, программные переходы, управление прокруткой и адаптеры для Vue или Svelte, см. в [документации Inertia](https://laravel.com/inertia/docs).
 
 <a name="the-inertia-middleware"></a>
 ## Middleware Inertia
@@ -204,7 +204,7 @@ import (
 )
 
 func Show(r *web.Request) *web.Response {
-	user, err := model.FromRoute[models.User](r, "user")
+	user, err := model.FromRoute[models.User](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -234,18 +234,18 @@ type ShowUserPage struct {
 func (ShowUserPage) Component() string { return "Users/Show" }
 
 func Show(r *web.Request) *web.Response {
-	user, err := model.FromRoute[models.User](r, "user")
+	user, err := model.FromRoute[models.User](r)
 	if err != nil {
 		return web.Fail(err)
 	}
 
 	posts := model.Query[models.Post]().
 		WhereEq("user_id", user.ID).
-		Latest("created_at")
+		Latest()
 
 	activity := model.Query[models.Activity]().
 		WhereEq("user_id", user.ID).
-		Latest("created_at")
+		Latest()
 
 	return inertia.RenderPage(ShowUserPage{
 		User:     user,
@@ -297,7 +297,7 @@ JavaScript точно представляет целые числа тольк�
 <a name="deferred-props"></a>
 ### Отложенные props
 
-Если получение данных для страницы требует времени и не должно задерживать первый рендеринг (например, для постов пользователя или аналитики на дашборде), оберните их в `inertia.Defer`. Inertia пропускает эти данные в первом ответе и автоматически получает их фоновым запросом сразу после монтирования страницы:
+Если получение данных для страницы (например, постов пользователя или аналитики на дашборде) требует времени и не должно задерживать первый рендеринг, оберните их в `inertia.Defer`. Inertia пропускает эти данные в первом ответе и автоматически получает их фоновым запросом сразу после монтирования страницы:
 
 ```go
 package users
@@ -311,12 +311,12 @@ import (
 )
 
 func Show(r *web.Request) *web.Response {
-	user, err := model.FromRoute[models.User](r, "user")
+	user, err := model.FromRoute[models.User](r)
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	posts := model.Query[models.Post]().WhereEq("user_id", user.ID).Latest("created_at")
+	posts := model.Query[models.Post]().WhereEq("user_id", user.ID).Latest()
 
 	return inertia.Render("Users/Show", inertia.Props{
 		"user":  user,
@@ -365,7 +365,7 @@ export default function Show({ user, posts }: { user: User; posts?: Post[] }) {
 
 ```go
 func Show(r *web.Request) *web.Response {
-	post, err := model.FromRoute[models.Post](r, "post")
+	post, err := model.FromRoute[models.Post](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -379,7 +379,7 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-На фронтенде `<WhenVisible>` отслеживает элемент с помощью `IntersectionObserver`. Когда элемент попадает в область просмотра, компонент запрашивает `comments` при частичной перезагрузке:
+На фронтенде `<WhenVisible>` отслеживает элемент с помощью `IntersectionObserver`. Когда элемент попадает в область просмотра, компонент запрашивает `comments` через частичную перезагрузку:
 
 ```tsx
 import { WhenVisible } from '@inertiajs/react';
@@ -470,7 +470,7 @@ func share(r *web.Request) (inertia.Props, error) {
 
 ```go
 func ShareTeam(r *web.Request, next web.Next) *web.Response {
-	team, err := model.FromRoute[models.Team](r, "team")
+	team, err := model.FromRoute[models.Team](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -655,14 +655,14 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return web.RedirectRoute("posts.show", "post", post.ID)
+	return web.RedirectRoute("posts.show", &post)
 }
 ```
 
 Если данные не проходят валидацию, Laravel перенаправляет обратно и заполняет `errors` на странице. Тогда `<Form>` и `useForm` сразу показывают ошибку каждого поля и сохраняют введённые пользователем данные.
 
 > [!NOTE]
-> О загрузке файлов, сбросе полей, отслеживании изменений и других возможностях форм на стороне клиента читайте в [документации Inertia о формах](https://inertiajs.com/docs/v3/the-basics/forms).
+> О загрузке файлов, сбросе полей, отслеживании изменений и других возможностях форм на стороне клиента читайте в [документации Inertia о формах](https://laravel.com/inertia/docs/forms).
 
 <a name="validation-errors"></a>
 ### Ошибки валидации
@@ -1060,7 +1060,7 @@ INERTIA_SSR=true
 <a name="inspecting-requests-with-devtools"></a>
 ## Просмотр запросов с помощью DevTools
 
-В [расширении Inertia DevTools](https://inertiajs.com/docs/devtools) можно посмотреть, какие props и код состояния вернулись при переходе и какому маршруту соответствовал запрос. Чтобы начать запись, задайте `INERTIA_DEVTOOLS_ENABLED=true` в `.env` и перезапустите приложение. Откройте приложение по адресу `localhost` или `127.0.0.1`, затем выберите вкладку **Inertia** в инструментах разработчика браузера.
+В [расширении Inertia DevTools](https://laravel.com/inertia/docs/devtools) можно посмотреть, какие props и код состояния вернулись при переходе и какому маршруту соответствовал запрос. Чтобы начать запись, задайте `INERTIA_DEVTOOLS_ENABLED=true` в `.env` и перезапустите приложение. Откройте приложение по адресу `localhost` или `127.0.0.1`, затем выберите вкладку **Inertia** в инструментах разработчика браузера.
 
 Laravel ведёт запись только при `APP_ENV=local` и только если браузер подключается через loopback-интерфейс. Последние записи хранятся в памяти. Тела запросов и заголовки с учётными данными в них не попадают. Чтобы увидеть подробности на стороне клиента, например группировку переходов, запустите сервер разработки Vite.
 
@@ -1073,13 +1073,12 @@ INERTIA_DEVTOOLS_HOSTS=*.ngrok.app
 <a name="testing-pages"></a>
 ## Тестирование страниц
 
-В [HTTP-тестах](testing.md) вызывайте `AssertInertia` для тестового ответа, чтобы проверить, какой компонент страницы отрендерился. Для проверки его props вызывайте `AssertProp`:
+В [HTTP-тестах](testing.md) вызывайте `AssertInertia`, чтобы проверить, какой компонент страницы отрендерился. Для проверки его props вызывайте `AssertProp`. Например, следующий тест отправляет запрос к [именованному маршруту](testing.md#named-routes) `users.show` и проверяет наличие имени пользователя и отсутствие пароля на странице:
 
 ```go
 package feature_test
 
 import (
-	"fmt"
 	"testing"
 
 	"app/database/factories"
@@ -1092,7 +1091,7 @@ func TestTheUserPageShowsTheUser(t *testing.T) {
 
 	user := client.Create(factories.User, func(u *models.User) { u.Name = "Taylor" })
 
-	client.Get(fmt.Sprintf("/users/%d", user.ID)).
+	client.GetRoute("users.show", &user).
 		AssertOK().
 		AssertInertia("Users/Show").
 		AssertProp("user.name", "Taylor").
@@ -1102,10 +1101,19 @@ func TestTheUserPageShowsTheUser(t *testing.T) {
 
 В путях к значениям в props можно использовать точечную нотацию (`user.name` или `users.0.name`). `AssertProp` сравнивает фактическое значение с JSON-представлением ожидаемого значения, поэтому можно передать структуру, map или slice. `AssertInertia` также проверяет, существует ли соответствующий файл страницы в `resources/js/pages`. Если в имени компонента опечатка, тест завершится ошибкой.
 
+Чтобы проверить количество элементов списка или полей объекта без сравнения каждого значения, используйте `AssertPropCount`. Например, создав три поста, можно проверить, что все три появились на странице списка:
+
+```go
+client.Get("/posts").
+	AssertInertia("Posts/Index").
+	AssertPropCount("posts", 3)
+```
+
 | Assertion | Что проверяет |
 | --- | --- |
 | `AssertInertia(component)` | Компонент страницы. |
 | `AssertProp(path, want)`, `AssertPropMissing(path)` | Значение в props или его отсутствие у страницы. |
+| `AssertPropCount(path, n)` | Количество элементов списка или полей объекта. |
 | `AssertDeferred(props...)` | Что страница загружает каждое указанное значение после рендеринга. |
 | `AssertFlash(path, want)` | [Одноразовые данные](#flash-data) страницы. |
 | `AssertInertiaMatches(check)` | Props через [цепочки assertion для JSON](testing.md#fluent-json-assertions), как показано ниже в разделе [«Assertion для вложенных props»](#scoping-assertions). |

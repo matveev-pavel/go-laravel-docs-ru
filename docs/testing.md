@@ -195,15 +195,21 @@ func TestPostsAreListed(t *testing.T) {
 <a name="named-routes"></a>
 ### Именованные маршруты
 
-Если именованные маршруты уже заданы в маршрутизаторе, не прописывайте пути вручную. Формируйте URL с помощью `client.Route`, `client.SignedRoute` и `client.TemporarySignedRoute`. Каждый из этих методов завершает тест ошибкой, если имя или параметры маршрута недопустимы:
+Чтобы отправить запрос по именованному маршруту, используйте `client.GetRoute`. Если у маршрута один параметр, передайте модель или её ключ. Если нужен сам URL, используйте `client.Route`, `client.SignedRoute` или `client.TemporarySignedRoute`. Каждый из этих методов завершает тест ошибкой, если имя или параметры маршрута недопустимы:
 
 ```go
 post := client.Create(factories.Post)
 
-client.Get(client.Route("posts.show", "post", &post)).AssertOK()
+client.GetRoute("posts.show", &post).AssertOK()
 
-link := client.TemporarySignedRoute("invitations.accept", time.Hour, "invitation", invitation.ID)
+link := client.TemporarySignedRoute("invitations.accept", time.Hour, &invitation)
 client.Get(link).AssertOK()
+```
+
+Имя параметра можно указать явно, например `client.GetRoute("posts.show", "post", &post)` или `client.Route("posts.show", "post", &post)`. Клиент принимает те же [параметры маршрута](urls.md#route-parameters), что и `urls.Route`, в том числе несколько моделей. Например, чтобы отправить запрос по пути `/posts/{post}/comments/{comment}` с моделями `Post` и `Comment`:
+
+```go
+client.GetRoute("comments.show", &post, &comment).AssertOK()
 ```
 
 <a name="customizing-request-headers"></a>
@@ -535,6 +541,8 @@ client.Get("/posts").
 | --- | --- |
 | `AssertSee(text)`, `AssertDontSee(text)` | Наличие или отсутствие в теле ответа указанного текста в исходном виде или в виде, экранированном шаблоном |
 | `AssertSeeInOrder(texts...)` | Что фрагменты текста встречаются в теле ответа в заданном порядке |
+| `AssertSeeText(text)`, `AssertDontSeeText(text)` | Наличие или отсутствие указанного текста в теле ответа после удаления тегов, декодирования символьных ссылок и замены последовательностей пробельных символов одним пробелом. Поскольку теги удаляются до проверки, для проверки отсутствия разметки используйте `AssertDontSeeHTML` |
+| `AssertSeeTextInOrder(texts...)` | Что в тексте тела ответа все указанные строки встречаются в заданном порядке |
 | `AssertSeeHTML(markup)`, `AssertDontSeeHTML(markup)` | Наличие или отсутствие в теле ответа именно такой разметки, как указано |
 
 <a name="validation-assertions"></a>
@@ -723,6 +731,14 @@ client.Get("/users/1").
 	AssertPropMissing("user.password")
 ```
 
+Используйте `AssertPropCount`, чтобы проверить число элементов в одном из props. Например, если страница получает список пользователей, можно сначала проверить длину списка, а затем данные первого пользователя:
+
+```go
+client.Get("/users").
+	AssertPropCount("users", 3).
+	AssertProp("users.0.name", "Taylor")
+```
+
 Об отложенных props, данных на следующий запрос, частичной перезагрузке и проверке всех props через `AssertInertiaMatches` см. раздел [о тестировании страниц](inertia.md#testing-pages) в руководстве по Inertia.
 
 <a name="testing-views"></a>
@@ -829,7 +845,7 @@ func TestPublishingAPostSavesIt(t *testing.T) {
 ```go
 user := client.Create(factories.User)
 
-posts := client.CreateMany(3, factories.Post.For("user", user))
+posts := client.CreateMany(3, factories.Post.For(user))
 ```
 
 Если тесту нужно больше строк, вызовите у клиента `Seed` с именем одного из ваших [seeder](seeding.md). Он выполняется в транзакции клиента, поэтому добавленные им строки исчезают по окончании теста. Если не передать ни одного имени, запускаются все seeder, как при вызове `db:seed`:
@@ -895,18 +911,19 @@ Assertion читают базу данных по умолчанию. Если �
 client.OnConnection("reporting").AssertDatabaseCount("audits", 1)
 ```
 
-Можно также загрузить модель с помощью `client.Context()` и самостоятельно проверить её поля. Это часто нагляднее для дат и вычисляемых значений:
+Чтобы проверить дату или вычисляемое значение, загрузите модель по первичному ключу с помощью `client.Find`. Если модель уже загружена, `client.Refresh` после запроса запишет обновлённые данные в ту же переменную. Если найти запись не удаётся, оба метода завершают тест ошибкой:
 
 ```go
-imported, err := model.Find[models.Import](client.Context(), importID)
-if err != nil {
-	t.Fatal(err)
-}
+imported := client.Find[models.Import](importID)
+client.Post(client.Route("imports.cancel", &imported), nil).AssertRedirect("/imports")
+client.Refresh(&imported)
 
 if imported.FailedAt == nil {
 	t.Error("the import has no failed_at time")
 }
 ```
+
+Если запрос удаляет модель, вместо повторной загрузки используйте `client.AssertModelMissing(&post)`, чтобы проверить, что строка модели исчезла из таблицы.
 
 <a name="fakes"></a>
 ## Fake
@@ -1102,8 +1119,8 @@ import (
 func TestPopularPostsStartWithTheMostVoted(t *testing.T) {
 	client := tests.New(t)
 	user := client.Create(factories.User)
-	client.Create(factories.Post.For("user", user), func(p *models.Post) { p.Votes = 10 })
-	popular := client.Create(factories.Post.For("user", user), func(p *models.Post) { p.Votes = 150 })
+	client.Create(factories.Post.For(user), func(p *models.Post) { p.Votes = 10 })
+	popular := client.Create(factories.Post.For(user), func(p *models.Post) { p.Votes = 150 })
 
 	posts, err := digest.PopularPosts(client.Context(), user)
 	if err != nil {

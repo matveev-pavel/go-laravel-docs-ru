@@ -17,9 +17,13 @@
     - [Перенаправление гостей](#redirecting-guests)
     - [Страницы только для гостей](#pages-for-guests-only)
 - [Выход из системы](#logging-out)
+    - [Выход на текущем устройстве](#logging-out-the-current-device)
     - [Выход на других устройствах](#logging-out-other-devices)
 - [Смена пароля](#changing-a-password)
 - [Аутентификация без сохранения состояния](#stateless-authentication)
+    - [Резервные guard](#fallback-guards)
+    - [Необязательная аутентификация](#optional-authentication)
+- [События](#events)
 - [Тестирование](#testing)
 
 <a name="introduction"></a>
@@ -135,7 +139,7 @@ m.Web.Append(auth.Session[models.User]{Username: "username"})
 <a name="finding-users-yourself"></a>
 ### Собственный поиск пользователей
 
-Laravel ищет пользователя при входе, загружает вошедшего пользователя при каждом запросе и сохраняет новые пароли через `auth.ModelUsers`, который читает и записывает данные в таблице модели пользователя. Чтобы настроить эти запросы, создайте тип, который встраивает `auth.ModelUsers`, и переопределите нужные методы. Например, если в таблице `users` есть столбец `suspended_at`, допускающий NULL, этот тип из файла `models/users.go` исключает заблокированные учётные записи:
+Laravel ищет пользователя при входе, загружает вошедшего пользователя при каждом запросе и сохраняет новые пароли через `auth.ModelUsers`, который читает данные из таблицы модели пользователя и записывает в неё. Чтобы настроить эти запросы, создайте тип, который встраивает `auth.ModelUsers`, и переопределите нужные методы. Например, если в таблице `users` есть столбец `suspended_at`, допускающий NULL, этот тип из файла `models/users.go` исключает заблокированные учётные записи:
 
 ```go
 package models
@@ -158,7 +162,7 @@ func (Users) Find(ctx context.Context, id string) (*User, error) {
 }
 
 func (Users) FindForLogin(ctx context.Context, email string) (*User, error) {
-	user, err := model.Query[User]().WhereNull("suspended_at").Where("email", "=", email).First(ctx)
+	user, err := model.Query[User]().WhereNull("suspended_at").WhereEq("email", email).First(ctx)
 
 	return auth.Found(&user, err)
 }
@@ -255,15 +259,12 @@ Laravel хеширует пароли с помощью bcrypt. Если уве�
 <a name="throttling-login-attempts"></a>
 ### Ограничение частоты попыток входа
 
-Ограничьте частоту запросов к обработчику входа, чтобы злоумышленник не смог перебрать тысячи паролей за минуту. Чтобы считать только неудачные попытки и сбрасывать счётчик после успешного входа, проверяйте [лимит частоты](rate-limiting.md#counting-only-some-attempts) до вызова `auth.Attempt` и вызывайте `rate.Hit` только при ошибке:
+Чтобы ограничить частоту попыток входа, используйте `auth.AttemptThrottled` вместо `auth.Attempt`. Последним аргументом передайте [лимит частоты](rate-limiting.md#limiting-your-own-code). Например, этот обработчик разрешает пять попыток в минуту для каждого сочетания адреса электронной почты и IP-адреса:
 
 ```go
 package sessions
 
 import (
-	"errors"
-	"strings"
-
 	"go.laravel.com/auth"
 	"go.laravel.com/rate"
 	"go.laravel.com/web"
@@ -275,28 +276,24 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	limit := rate.PerMinute(5)
-	key := "login:" + strings.ToLower(form.Email) + "|" + r.IP()
-
-	if _, err := rate.Check(r, key, limit); err != nil {
-		if tooMany, ok := errors.AsType[*rate.TooManyAttemptsError](err); ok {
-			return web.Fail(tooMany.On("email", "Too many login attempts. Please try again later."))
-		}
-
+	err = auth.AttemptThrottled(
+		r,
+		form.Email,
+		form.Password,
+		form.Remember,
+		rate.PerMinute(5),
+	)
+	if err != nil {
 		return web.Fail(err)
 	}
-
-	if err := auth.Attempt(r, form.Email, form.Password, form.Remember); err != nil {
-		_, _ = rate.Hit(r, key, limit)
-
-		return web.Fail(err)
-	}
-
-	_ = rate.Clear(r, key)
 
 	return auth.RedirectIntendedRoute("dashboard")
 }
 ```
+
+Laravel считает каждую попытку до проверки пароля и сбрасывает счётчик при успешном входе. Регистр букв, диакритические знаки и пробелы по краям логина на подсчёт не влияют, но ваш провайдер пользователей получает логин в том виде, в каком вы его передали. Если пользователь исчерпал лимит, при следующей попытке у поля логина появится сообщение об ошибке валидации. В нём будет указано, сколько секунд нужно подождать.
+
+Чтобы задать свой ключ для ограничения частоты или своё сообщение об ошибке, используйте `auth.Attempt` вместе с [`rate.Attempt` и `rate.Clear`](rate-limiting.md#clearing-attempts).
 
 <a name="remembering-users"></a>
 ### Запоминание пользователя
@@ -311,16 +308,33 @@ if err := auth.Attempt(r, form.Email, form.Password, form.Remember); err != nil 
 
 Когда приложение запоминает пользователя, оно выдаёт зашифрованное cookie `remember_web`, которое действует 400 дней. Когда срок действия сессии истечёт, это cookie позволит пользователю снова войти автоматически при следующем посещении.
 
+Чтобы узнать, вошёл ли пользователь по cookie «Запомнить меня» именно в этом запросе, вызовите `auth.ViaRemember`. Как только браузер начнёт использовать новую сессию, `auth.ViaRemember` вернёт `false`, даже если браузер всё ещё отправляет это cookie:
+
+```go
+if auth.ViaRemember(r) {
+	// The remember cookie signed the user in...
+}
+```
+
+Чтобы сократить срок действия cookie «Запомнить меня», задайте `RememberFor` для `auth.Session` в `bootstrap/app.go`:
+
+```go
+Middleware: func(m *laravel.Middleware, cfg *config.Config) {
+	m.Web.Append(auth.Session[models.User]{RememberFor: 30 * 24 * time.Hour})
+},
+```
+
 <a name="logging-in-a-user-you-already-have"></a>
 ### Вход для уже известного пользователя
 
-Чтобы выполнить вход без проверки пароля, например сразу после регистрации, передайте пользователя в `auth.Login`. Последний аргумент определяет, нужно ли запоминать пользователя:
+Чтобы выполнить вход без проверки пароля, передайте пользователя в `auth.Login`. Последний аргумент определяет, нужно ли запоминать пользователя. Например, обработчик регистрации может создать учётную запись, отправить [событие `Registered`](#events), а затем выполнить вход для нового пользователя:
 
 ```go
 package registrations
 
 import (
 	"go.laravel.com/auth"
+	"go.laravel.com/event"
 	"go.laravel.com/hash"
 	"go.laravel.com/model"
 	"go.laravel.com/validation"
@@ -360,6 +374,10 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	if err := event.Dispatch(r, auth.Registered[models.User]{User: user}); err != nil {
+		return web.Fail(err)
+	}
+
 	if err := auth.Login(r, &user, false); err != nil {
 		return web.Fail(err)
 	}
@@ -375,7 +393,7 @@ PostgreSQL и SQLite сравнивают текст с учётом регис�
 <a name="handling-a-failed-login-yourself"></a>
 ### Самостоятельная обработка неудачного входа
 
-`Attempt` вызывает `auth.Validate`, а затем `auth.Login`. Чтобы самостоятельно обработать неудачный вход, вызовите обе функции напрямую. Если адрес электронной почты и пароль совпадают, `Validate` возвращает пользователя без входа в систему, а если совпадения нет, возвращает nil.
+Чтобы самостоятельно обработать неудачный вход, вызовите `auth.Validate` и `auth.Login` по отдельности. Если адрес электронной почты и пароль совпадают, `Validate` возвращает пользователя без входа в систему, а если совпадения нет, возвращает nil. Только `auth.Attempt` и `auth.AttemptThrottled` отправляют событие `LoginFailed`.
 
 Допустим, в таблице `users` есть столбец `suspended_at`, допускающий NULL. В модели `User` ему соответствует поле `SuspendedAt *time.Time`. Этот обработчик формы `Login` [из примера выше](#attempting-a-login) записывает в log неудачные попытки и сообщает заблокированным пользователям, почему они не могут войти:
 
@@ -542,14 +560,14 @@ func Web(route *routing.Router, cfg *config.Config) {
 <a name="redirecting-guests"></a>
 ### Перенаправление гостей
 
-`Authenticate` перенаправляет гостя на маршрут с именем [`login`](#naming-pages). Если гость открывал страницу запросом `GET`, `Authenticate` сохраняет её URL в сессии, чтобы `auth.RedirectIntended` мог перенаправить его туда после входа. Если запрос предполагает ответ в JSON или в приложении нет маршрута `login`, Laravel отвечает кодом `401`.
+`Authenticate` перенаправляет гостя на маршрут с именем [`login`](#naming-pages). Если гость открывал страницу запросом `GET`, `Authenticate` сохраняет её URL в сессии, чтобы функция `auth.RedirectIntended` могла перенаправить его туда после входа. Если запрос предполагает ответ в JSON или в приложении нет маршрута `login`, Laravel отвечает кодом `401`.
 
 Обработчик или форма тоже могут перенаправить гостя на страницу входа, вернув ошибку `auth.ErrUnauthenticated`.
 
 <a name="pages-for-guests-only"></a>
 ### Страницы только для гостей
 
-Middleware `auth.RedirectIfAuthenticated` перенаправляет вошедших пользователей на маршрут с именем `dashboard`. Если такого маршрута нет, он перенаправляет на `home`, а если нет и его, на `/`. Используйте этот middleware для страниц, доступных только гостям, например для страницы входа:
+Middleware `auth.RedirectIfAuthenticated` перенаправляет вошедших пользователей на маршрут с именем `dashboard`. Если такого маршрута нет, он перенаправляет на `home`, а если нет и его — на `/`. Используйте этот middleware для страниц, доступных только гостям, например для страницы входа:
 
 ```go
 route.Middleware(auth.RedirectIfAuthenticated{}).Group(func(route *routing.Router) {
@@ -589,6 +607,17 @@ m.Web.Append(inertia.Middleware{
 	ErrorPage:      "Error",
 	EncryptHistory: true,
 })
+```
+
+<a name="logging-out-the-current-device"></a>
+### Выход на текущем устройстве
+
+Чтобы пользователь вышел из системы только на текущем устройстве, вызовите `auth.LogoutCurrentDevice`. Как и `auth.Logout`, эта функция очищает сессию, назначает ей новый ID и CSRF token и удаляет из текущего браузера cookie «Запомнить меня». На других устройствах пользователя такие cookie продолжают действовать:
+
+```go
+if err := auth.LogoutCurrentDevice(r); err != nil {
+	return web.Fail(err)
+}
 ```
 
 <a name="logging-out-other-devices"></a>
@@ -712,7 +741,7 @@ func User(r *web.Request) (*models.User, error) {
 	}
 	sum := sha256.Sum256([]byte(token))
 
-	user, err := model.Query[models.User]().Where("api_token", "=", hex.EncodeToString(sum[:])).First(r)
+	user, err := model.Query[models.User]().WhereEq("api_token", hex.EncodeToString(sum[:])).First(r)
 
 	return auth.Found(&user, err)
 }
@@ -734,7 +763,86 @@ func Me(r *web.Request) *web.Response {
 }
 ```
 
-Guard для запросов не требует сессии, поэтому работает и на маршрутах группы `api`. В этой группе сессии нет, поэтому `Attempt`, `Login`, `Logout` и `UpdatePassword` на таких маршрутах возвращают ошибку.
+Guard для запросов не требует сессии, поэтому работает и на маршрутах группы `api`. В этой группе сессии нет, поэтому `Attempt`, `Login`, `Logout`, `LogoutCurrentDevice` и `UpdatePassword` на таких маршрутах возвращают ошибку.
+
+<a name="fallback-guards"></a>
+### Резервные guard
+
+Чтобы использовать несколько guard для запросов на одном маршруте, добавьте вызов `.Or`. Laravel проверяет их по очереди и берёт первого найденного пользователя:
+
+```go
+route.Middleware(auth.Via(apitokens.User).Or(devicetokens.User)).
+	Get("/items", items.Index)
+```
+
+Чтобы обратиться к guard сессии, если ни один guard для запросов не нашёл пользователя, добавьте вызов `.OrSession()`. Этот вариант читает сессию, поэтому используйте его на маршрутах с `auth.Session`, например в группе `web`. На маршрутах группы `web` middleware `ValidateCSRFToken` выполняется до middleware маршрута. Поэтому, если клиенты с token работают вне браузера, для запросов (`POST`, `PUT`, `PATCH`, `DELETE`), которые меняют состояние, нужно предусмотреть обработку CSRF или выделить отдельный маршрут `api` без сохранения состояния:
+
+```go
+route.Middleware(auth.Via(apitokens.User).OrSession()).
+	Get("/me", users.Me)
+```
+
+<a name="optional-authentication"></a>
+### Необязательная аутентификация
+
+Если общедоступный маршрут формирует ответ с учётом переданных учётных данных, добавьте вызов `.Optional()`, чтобы маршрут пропускал и гостей. На маршрутах без сохранения состояния `r.User` и `auth.User` тогда возвращают для гостей `nil` вместо того, чтобы вызывать панику из-за отсутствия middleware аутентификации. Без `.OrSession()` вызов `.Optional()` игнорирует cookie сессии даже на маршрутах группы `web`. Чтобы сначала применить guard для запросов, затем guard сессии и всё равно пропускать гостей, вызовите `.OrSession().Optional()` (порядок вызовов не важен):
+
+```go
+// Bearer token or guest (stateless API route)...
+route.Middleware(auth.Via(apitokens.User).Optional()).
+	Get("/posts", posts.Index)
+
+// Bearer token, browser session, or guest (web route)...
+route.Middleware(auth.Via(apitokens.User).OrSession().Optional()).
+	Get("/feed", feed.Index)
+```
+
+<a name="events"></a>
+## События
+
+Иногда нужно записать, когда пользователь вошёл в систему, или уведомить его о сбросе пароля. Например, чтобы записывать в log каждый вход, не записывая туда все запросы пользователя, [зарегистрируйте listener](events.md#registering-listeners) для `auth.LoggedIn[models.User]` в `listeners/listeners.go`:
+
+```go
+package listeners
+
+import (
+	"context"
+	"log/slog"
+
+	laravel "go.laravel.com"
+	"go.laravel.com/auth"
+
+	"app/models"
+)
+
+var All = []laravel.Listener{
+	laravel.Listen(func(ctx context.Context, e auth.LoggedIn[models.User]) error {
+		slog.InfoContext(ctx, "User logged in", "user_id", e.User.ID)
+
+		return nil
+	}),
+}
+```
+
+В пакете `auth` Laravel предоставляет следующие события. Для событий, в которых передаётся пользователь, подставьте вместо `U` свой тип пользователя:
+
+| Событие | Когда отправляется |
+| --- | --- |
+| `Registered[U]` | Ваш [обработчик регистрации](#logging-in-a-user-you-already-have) отправляет событие после создания учётной записи. |
+| `LoginThrottled` | `AttemptThrottled` отклоняет попытку до проверки учётных данных. |
+| `AttemptingLogin` | `Attempt` или `AttemptThrottled` готовится проверить учётные данные. |
+| `CredentialsValidated[U]` | Учётные данные прошли проверку при попытке входа или при вызове `Validate`. Событие отправляется до входа. |
+| `LoginFailed[U]` | Вход не удался из-за неверных учётных данных. Если ни одна учётная запись не соответствует логину, `User` равен nil. |
+| `LoggedIn[U]` | Попытка входа завершилась успешно, вы вызвали `Login` или пользователь снова вошёл по cookie «Запомнить меня». |
+| `UserAuthenticated[U]` | При обработке запроса Laravel загружает пользователя из сессии или пользователь входит через `Attempt`, `AttemptThrottled` или `Login`. |
+| `LoggedOut[U]` | `Logout` выводит пользователя из системы. |
+| `CurrentDeviceLoggedOut[U]` | `LogoutCurrentDevice` выводит пользователя из системы, или смена пароля на другом устройстве делает эту сессию недействительной. |
+| `OtherDevicesLoggedOut[U]` | `UpdatePassword` выводит пользователя из системы на других устройствах. |
+| `PasswordResetLinkSent[U]` | Laravel ставит письмо для сброса пароля в queue или ваш код отправки завершается без ошибок. |
+| `PasswordReset[U]` | `ResetPassword` использует действительный token сброса, чтобы сменить пароль. |
+| `EmailVerified[U]` | `VerifyEmail` подтверждает ранее не подтверждённый адрес электронной почты. |
+
+Когда Laravel отправляет событие аутентификации автоматически, он сообщает об ошибках и паниках в listener, не прерывая аутентификацию. Для событий, которые вы отправляете сами, например `Registered`, действуют обычные [правила обработки ошибок](events.md#failures).
 
 <a name="testing"></a>
 ## Тестирование
@@ -781,4 +889,4 @@ func TestUsersCanLogIn(t *testing.T) {
 `AssertAuthenticated` проверяет, есть ли в сессии вошедший пользователь после завершения запроса, `AssertAuthenticatedAs(&user)` проверяет, какой именно пользователь вошёл, а `AssertGuest` проверяет, что в сессии нет вошедшего пользователя, например после неудачной попытки входа. Чтобы проверить, запомнило ли приложение пользователя при входе, используйте `AssertCookiePresent("remember_web")`.
 
 > [!NOTE]
-> Assertion для аутентификации читают сессию, а `ActingAs` выполняет вход без неё. В этих проверках запрос, отправленный через `ActingAs`, считается запросом от гостя, если только обработчик сам не выполнит вход пользователя.
+> Assertion для аутентификации читают сессию, а `ActingAs` выполняет вход без неё. В этих assertion запрос, отправленный через `ActingAs`, считается запросом от гостя, если только обработчик сам не выполнит вход пользователя.

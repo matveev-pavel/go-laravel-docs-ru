@@ -172,6 +172,16 @@ func refresh(ctx context.Context) error {
 
 Когда один сервис обращается к другому, Laravel автоматически передаёт контекст trace в заголовках W3C Trace Context. Входящий запрос с заголовком `traceparent` продолжает trace вызывающего сервиса. Каждый [исходящий HTTP-запрос](http-client.md) передаёт заголовок `traceparent`, чтобы вызываемые сервисы могли продолжить ваш trace.
 
+Если ваше приложение принимает запросы напрямую из интернета, клиенты могут задавать ID trace и влиять на то, какие запросы Laravel отбирает для трассировки. Чтобы игнорировать входящие заголовки `traceparent` и `tracestate`, задайте `IgnoreIncomingTraces` в callback `Configure` в файле `bootstrap/app.go`.
+
+```go
+Configure: func(cfg *config.Config, _ *config.Env) {
+	cfg.Tracing.IgnoreIncomingTraces = true
+},
+```
+
+Если в контексте запроса уже есть span, Laravel использует его и при этой настройке. Иначе Laravel начинает новый trace. Исходящие запросы продолжают активный trace.
+
 [Job из queue](queues.md) тоже продолжает trace запроса или команды, которые его отправили, даже если его выполняет worker на другом сервере. Каждый job в [цепочке](queues.md#job-chains) продолжает trace предыдущего job. Когда [планировщик](scheduling.md) запускает консольную команду по расписанию, Laravel добавляет span команды как дочерний к span задачи, поэтому вся работа `schedule:run` видна в одном trace. У долгоживущей команды `schedule:work` своего span нет, поэтому каждая запущенная ею задача начинает отдельный trace, а span её команды становится дочерним по отношению к span задачи. Laravel передаёт контекст trace через переменные окружения `TRACEPARENT` и `TRACESTATE`. Внешние программы и команды оболочки, которые читают эти переменные, автоматически продолжают тот же trace.
 
 <a name="exporting-another-way"></a>

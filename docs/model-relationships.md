@@ -10,6 +10,7 @@
     - [Отношения с фильтрацией](#filtered-relationships)
 - [Запросы к связанным моделям](#querying-related-models)
 - [Фильтрация по связанным моделям](#filtering-by-related-models)
+    - [Фильтрация по родительской модели](#filtering-by-a-parent-model)
     - [Фильтрация по числу связанных моделей](#filtering-by-the-number-of-related-models)
 - [Жадная загрузка](#eager-loading)
     - [Жадная загрузка вложенных отношений](#nested-eager-loading)
@@ -44,9 +45,15 @@
 // models/post.go
 package models
 
-import "time"
+import (
+	"time"
+
+	"go.laravel.com/model"
+)
 
 type Post struct {
+	model.Model
+
 	ID          int64      `json:"id"`
 	UserID      int64      `json:"user_id"`
 	Title       string     `json:"title"`
@@ -64,7 +71,11 @@ type Post struct {
 // models/comment.go
 package models
 
+import "go.laravel.com/model"
+
 type Comment struct {
+	model.Model
+
 	ID       int64  `json:"id"`
 	PostID   int64  `json:"post_id"`
 	UserID   int64  `json:"user_id"`
@@ -90,7 +101,7 @@ import (
 func Show(r *web.Request) *web.Response {
 	post, err := model.Query[models.Post]().
 		With("user", "comments").
-		FromRoute(r, "post")
+		FromRoute(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -142,6 +153,8 @@ model: Post has no relationship "coments": its relationships are user, comments
 ```go
 // models/user.go
 type User struct {
+	model.Model
+
 	ID    int64  `json:"id"`
 	Name  string `json:"name"`
 	Email string `json:"email"`
@@ -171,6 +184,8 @@ AuthoredPosts []Post `json:"authored_posts,omitzero" model:"has_many,foreign_key
 ```go
 // models/post.go
 type Post struct {
+	model.Model
+
 	ID       int64  `json:"id"`
 	UserID   int64  `json:"user_id"`
 	EditorID *int64 `json:"editor_id"`
@@ -186,6 +201,8 @@ type Post struct {
 Author *User `json:"author,omitzero" model:"belongs_to,foreign_key=author_email,owner_key=email"`
 ```
 
+Чтобы найти посты, которые пользователь написал или отредактировал, см. раздел о [фильтрации по родительской модели](#filtering-by-a-parent-model).
+
 <a name="belongs-to-many"></a>
 ### Отношение «многие ко многим»
 
@@ -194,6 +211,8 @@ Author *User `json:"author,omitzero" model:"belongs_to,foreign_key=author_email,
 ```go
 // models/post.go
 type Post struct {
+	model.Model
+
 	ID int64 `json:"id"`
 	// ...
 
@@ -204,6 +223,8 @@ type Post struct {
 ```go
 // models/tag.go
 type Tag struct {
+	model.Model
+
 	ID   int64  `json:"id"`
 	Name string `json:"name"`
 
@@ -255,6 +276,8 @@ Roles []Role `json:"roles,omitzero" model:"belongs_to_many,table=role_user,paren
 ```go
 // models/user.go
 type User struct {
+	model.Model
+
 	ID int64 `json:"id"`
 	// ...
 
@@ -274,18 +297,18 @@ LargestOrder *Order `json:"largest_order,omitzero" model:"has_one,of_many=max:pr
 
 Если у двух заказов одинаковая максимальная цена, Laravel выбирает заказ с бо́льшим ID. При `min:` выбирается заказ с меньшим ID. Заказ со значением NULL в столбце выбора никогда не попадёт в результат. Для отношений `morph_one` и [`has_one_through`](#has-many-through) также можно задать `of_many`.
 
-Отношение `has_one` с опцией `of_many` работает с `With`, `WithCount` и `WhereHas` так же, как любое другое отношение `has_one`. Условие применяется к заказу, который выбрало отношение. Например, этот запрос найдёт пользователей, у которых ещё ожидает обработки именно последний заказ, а не любой из заказов:
+Отношение `has_one` с опцией `of_many` работает с `With`, `WithCount` и `HasWhere` так же, как любое другое отношение `has_one`. Условие применяется к заказу, который выбрало отношение. Например, этот запрос найдёт пользователей, у которых ещё ожидает обработки именно последний заказ, а не любой из заказов:
 
 ```go
 waiting, err := model.Query[models.User]().
-	WhereHas("latest_order", func(q *model.Builder[models.Order]) *model.Builder[models.Order] {
+	HasWhere("latest_order", func(q *model.Builder[models.Order]) *model.Builder[models.Order] {
 		return q.WhereEq("status", "pending")
 	}).
 	With("latest_order").
 	Get(r)
 ```
 
-[Ограничения при жадной загрузке](#constraining-eager-loads) тоже применяются после того, как Laravel выберет заказ. Поэтому `WithQuery("latest_order", ...)` загрузит последний заказ каждого пользователя, только если именно этот заказ отвечает условиям запроса. Чтобы выбрать последний заказ среди тех, что отвечают условию, например последний оплаченный заказ, задайте отношению [`scope`](#filtered-relationships). Laravel применит scope до выбора заказа.
+[Ограничения при жадной загрузке](#constraining-eager-loads) тоже применяются после того, как Laravel выберет заказ. Поэтому `WithWhere("latest_order", ...)` загрузит последний заказ каждого пользователя, только если именно этот заказ отвечает условиям запроса. Чтобы выбрать последний заказ среди тех, что отвечают условию, например последний оплаченный заказ, задайте отношению [`scope`](#filtered-relationships). Laravel применит scope до выбора заказа.
 
 <a name="has-many-through"></a>
 ### Отношения «один к одному» и «один ко многим» через промежуточную модель
@@ -295,6 +318,8 @@ waiting, err := model.Query[models.User]().
 ```go
 // models/project.go
 type Project struct {
+	model.Model
+
 	ID   int64  `json:"id"`
 	Name string `json:"name"`
 
@@ -306,6 +331,8 @@ type Project struct {
 ```go
 // models/environment.go
 type Environment struct {
+	model.Model
+
 	ID        int64  `json:"id"`
 	ProjectID int64  `json:"project_id"`
 	Name      string `json:"name"`
@@ -324,13 +351,13 @@ Car      *Car   `json:"car,omitzero" model:"has_one"`
 CarOwner *Owner `json:"car_owner,omitzero" model:"has_one_through,through=car.owner"`
 ```
 
-Чтобы выбрать одну из нескольких строк через промежуточную модель, например последний deploy проекта в любом окружении, задайте [`of_many`](#has-one-of-many) в самом отношении через промежуточную модель, а не в отношении этой модели:
+Чтобы выбрать одну из нескольких строк через промежуточную модель, например последний deploy проекта в любом окружении, задайте [`of_many`](#has-one-of-many) в самом отношении через промежуточную модель, а не в отношении промежуточной модели:
 
 ```go
 LatestDeployment *Deployment `json:"latest_deployment,omitzero" model:"has_one_through,through=environments.deployments,of_many=latest"`
 ```
 
-Отношения через промежуточную модель можно использовать с `With`, `WithCount`, `Has`, `WhereHas` и `model.Related` так же, как отношения `has_many` или `has_one`. Запрос присоединяет таблицу промежуточной модели, поэтому можно фильтровать и по её столбцам. Например, этот запрос читает только deploy проекта в production:
+Отношения через промежуточную модель можно использовать с `With`, `WithCount`, `Has`, `HasWhere` и `model.Related` так же, как отношения `has_many` или `has_one`. Запрос присоединяет таблицу промежуточной модели, поэтому можно фильтровать и по её столбцам. Например, этот запрос читает только deploy проекта в production:
 
 ```go
 deployments, err := model.Related[models.Deployment](&project, "deployments").
@@ -338,7 +365,7 @@ deployments, err := model.Related[models.Deployment](&project, "deployments").
 	Get(r)
 ```
 
-Отношение через промежуточную модель доступно только для чтения, поскольку Laravel не может определить, к какому окружению отнести новый deploy. Создайте deploy через его окружение: `model.CreateRelated(r, &environment, "deployments", &deployment)`. Если вызвать `model.CreateRelated` через отношение `deployments` проекта, Laravel вызовет панику и укажет на отношение `deployments` модели `Environment`.
+Отношение через промежуточную модель доступно только для чтения, поскольку Laravel не может определить, к какому окружению отнести новый deploy. Создайте deploy через его окружение: `model.CreateRelated(r, &environment, &deployment, "deployments")`. Если вызвать `model.CreateRelated` через отношение `deployments` проекта, Laravel вызовет панику и укажет на отношение `deployments` модели `Environment`.
 
 <a name="filtered-relationships"></a>
 ### Отношения с фильтрацией
@@ -355,6 +382,8 @@ func (Post) Published(q *model.Builder[Post]) *model.Builder[Post] {
 ```go
 // models/user.go
 type User struct {
+	model.Model
+
 	ID int64 `json:"id"`
 	// ...
 
@@ -363,14 +392,15 @@ type User struct {
 }
 ```
 
-Отношение `PublishedPosts` работает как любое другое отношение `has_many`, но читает только опубликованные посты. Это относится к `model.Related`, `With`, `WithCount`, `Has`, `WhereHas`, `DoesntHave` и [агрегатам](#sums-extremes-averages-and-existence). Например, этот запрос возвращает всех пользователей, опубликовавших хотя бы один пост, вместе с их опубликованными постами:
+Отношение `PublishedPosts` работает как любое другое отношение `has_many`, но читает только опубликованные посты. Это относится к `model.Related`, `With`, `WithCount`, `Has`, `HasWhere`, `DoesntHave` и [агрегатам](#sums-extremes-averages-and-existence). Например, этот запрос возвращает всех пользователей, опубликовавших хотя бы один пост, вместе с их опубликованными постами:
 
 ```go
-authors, err := model.Query[models.User]().Has("published_posts").With("published_posts").Get(r)
+authors, err := model.Query[models.User]().WithRequired("published_posts").Get(r)
 ```
 
-Опцию `scope` поддерживают все виды отношений, кроме `morph_to`. Если в теге указан несуществующий метод или метод, который не принимает и не возвращает конструктор запросов связанной модели, Laravel при первом обращении к отношению вызовет панику и укажет, какой метод ожидает.
+Опцию `scope` поддерживают все виды отношений, кроме `morph_to`. Если в теге указан несуществующий метод или метод, который не принимает или не возвращает конструктор запросов связанной модели, Laravel при первом обращении к отношению вызовет панику и укажет, какой метод ожидает.
 
+<a name="filtering-join-row-columns"></a>
 #### Фильтрация по столбцам промежуточной таблицы
 
 Scope для отношения `belongs_to_many` может также фильтровать по столбцам промежуточной таблицы. Например, этот scope оставляет только роли, у которых в строке `role_user` указан уровень `admin`:
@@ -387,14 +417,15 @@ func (Role) Administered(q *model.Builder[Role]) *model.Builder[Role] {
 AdminRoles []Role `json:"admin_roles,omitzero" model:"belongs_to_many,table=role_user,scope=Administered"`
 ```
 
+<a name="creating-and-updating-through-filtered-relationships"></a>
 #### Создание и обновление через отношения с фильтрацией
 
-При записи через отношение с фильтрацией столбцы, которые проверяет scope, нужно заполнить самостоятельно. Например, `model.CreateRelated(r, &user, "published_posts", &post)` создаст черновик, если у поста не задано поле `PublishedAt`. Аналогично, `model.Attach(r, &user, "admin_roles", role.ID)` вставит строку в промежуточную таблицу со значением по умолчанию для столбца `level`. Чтобы выдать роль с уровнем администратора, передайте этот уровень через [`model.AttachWith`](#writing-join-row-columns):
+При записи через отношение с фильтрацией столбцы, которые проверяет scope, нужно заполнить самостоятельно. Например, `model.CreateRelated(r, &user, &post, "published_posts")` создаст черновик, если у поста не задано поле `PublishedAt`. Аналогично `model.AttachTo(r, &user, "admin_roles", role.ID)` вставит строку в промежуточную таблицу со значением по умолчанию для столбца `level`. Чтобы выдать роль с уровнем администратора, передайте этот уровень через [`model.AttachWith`](#writing-join-row-columns):
 
 ```go
-err := model.AttachWith(r, &user, "admin_roles", map[int64]db.Values{
+err := model.AttachWith(r, &user, map[int64]db.Values{
 	role.ID: {"level": "admin"},
-})
+}, "admin_roles")
 ```
 
 При [синхронизации строк промежуточной таблицы](#attaching-and-syncing-join-rows) через отношение `belongs_to_many` с фильтрацией функции `model.Detach`, `Sync`, `Toggle` и `UpdateJoinRow` меняют только строки тех ролей, которые оставляет scope. Поэтому этот вызов заменит роли пользователя с уровнем администратора, а остальные роли останутся прежними:
@@ -406,9 +437,10 @@ _, err := model.Sync(r, &user, "admin_roles", form.RoleIDs)
 Для каждой роли у пользователя есть только одна строка в `role_user`. Если попытаться добавить роль, которая у пользователя уже есть с другим уровнем, вставка нарушит ограничение уникального индекса промежуточной таблицы. Чтобы повысить уровень для уже назначенной роли, обновите её строку через отношение без фильтрации:
 
 ```go
-err := model.UpdateJoinRow(r, &user, "roles", role.ID, db.Values{"level": "admin"})
+err := model.UpdateJoinRow(r, &user, role.ID, db.Values{"level": "admin"}, "roles")
 ```
 
+<a name="combining-filters-with-other-relationships"></a>
 #### Сочетание фильтров с другими отношениями
 
 Scope применяется везде, где используется отношение. Поэтому можно сочетать его с [`of_many`](#has-one-of-many) и с [отношениями через промежуточную модель](#has-many-through):
@@ -421,20 +453,22 @@ LatestPublishedPost *Post `json:"latest_published_post,omitzero" model:"has_one,
 PublishedComments []Comment `json:"published_comments,omitzero" model:"has_many_through,through=published_posts.comments"`
 ```
 
-Если [вложенный маршрут](models.md#nested-models) ищет модель через отношение с фильтрацией (`model.Related[models.Post](&user, "published_posts").FromRoute(r, "post")`), он тоже найдёт только строки, которые оставляет scope.
+Если [вложенный маршрут](models.md#nested-models) ищет модель через отношение с фильтрацией (`model.Related[models.Post](&user, "published_posts").FromRoute(r)`), он тоже найдёт только строки, которые оставляет scope.
 
 <a name="querying-related-models"></a>
 ## Запросы к связанным моделям
 
-Иногда нужно получить связанные модели одной модели и задать отдельные условия для их выборки. `model.Related` начинает такой запрос. В аргументе типа укажите связанную модель, а в аргументах вызова передайте указатель на исходную модель и название отношения. Например, `model.Related[models.Post](user, "posts")` возвращает [запрос к модели](models.md#retrieving-models), в котором уже есть условие для отбора только постов этого пользователя. К запросу можно добавлять любые условия и применять любые методы чтения. Этот обработчик возвращает черновики вошедшего пользователя, начиная с самых новых:
+Иногда нужны только некоторые посты пользователя. Например, можно показать черновики вошедшего пользователя, начиная с самых новых. Функция `model.Related` создаёт [запрос к модели](models.md#retrieving-models), который уже ограничивает выборку постами этого пользователя.
+
+Чтобы выбрать, какие посты запрашивать, передайте название отношения, как в `model.Related[models.Post](user, "posts")`. Если у `User` только одно отношение возвращает модели `Post`, название можно опустить:
 
 ```go
 func Drafts(r *web.Request) *web.Response {
 	user := r.User[models.User]()
 
-	drafts, err := model.Related[models.Post](user, "posts").
+	drafts, err := model.Related[models.Post](user).
 		WhereNull("published_at").
-		Latest("created_at").
+		Latest().
 		Get(r)
 	if err != nil {
 		return web.Fail(err)
@@ -444,10 +478,10 @@ func Drafts(r *web.Request) *web.Response {
 }
 ```
 
-Так же можно подсчитывать и удалять связанные строки:
+Если у `User` объявлены и `Posts`, и `PublishedPosts`, Laravel попросит указать название отношения, а не будет угадывать, какие посты выбрать. Например, можно подсчитать только опубликованные посты, а непопулярные удалить из всех постов пользователя:
 
 ```go
-count, err := model.Related[models.Post](user, "posts").Count(r)
+count, err := model.Related[models.Post](user, "published_posts").Count(r)
 
 deleted, err := model.Related[models.Post](user, "posts").WhereLt("votes", -10).Delete(r)
 ```
@@ -465,7 +499,7 @@ posts, err := model.Related[models.Post](user, "posts").
 `model.Related` работает со всеми видами отношений, кроме `morph_to`. Для отношения `belongs_to_many` запрос читает связанные модели через промежуточную таблицу. Например, этот запрос читает теги поста в алфавитном порядке:
 
 ```go
-tags, err := model.Related[models.Tag](&post, "tags").OrderBy("name").Get(r)
+tags, err := model.Related[models.Tag](&post).OrderBy("name").Get(r)
 ```
 
 <a name="filtering-by-related-models"></a>
@@ -491,35 +525,59 @@ publishers, err := model.Query[models.User]().
 	Get(r)
 ```
 
-Если для фильтра нужна комбинация условий, scope или отношение `morph_to`, используйте `WhereHas`. Этот метод принимает функцию, которая получает конструктор запросов связанной модели и добавляет в запрос условия:
+Если для фильтра нужна комбинация условий, scope или отношение `morph_to`, используйте `HasWhere`. Этот метод принимает функцию, которая получает конструктор запросов связанной модели и добавляет в запрос условия:
 
 ```go
 popular, err := model.Query[models.User]().
-	WhereHas("posts", func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
+	HasWhere("posts", func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
 		return q.WhereGt("votes", 10).WhereNotNull("published_at")
 	}).
 	Get(r)
 ```
 
-`WhereDoesntHave` и `WhereDoesntHaveRelation` (вместе с `WhereDoesntHaveRelationEq`) выполняют обратную проверку. В таблице показано, каких пользователей оставляет каждый метод при отборе по постам:
+`DoesntHaveWhere` и `WhereDoesntHaveRelation` (вместе с `WhereDoesntHaveRelationEq`) выполняют обратную проверку. В таблице показано, каких пользователей оставляет каждый метод при отборе по постам:
 
 | Метод | Оставляет пользователей, у которых |
 | --- | --- |
 | `Has("posts")` | Есть хотя бы один пост |
 | `WhereRelation("posts", "votes", ">", 10)` | Есть хотя бы один пост, который отвечает условию |
-| `WhereHas("posts", query)` | Есть хотя бы один пост, который подходит под `query` |
+| `HasWhere("posts", query)` | Есть хотя бы один пост, который подходит под `query` |
 | `DoesntHave("posts")` | Нет постов |
 | `WhereDoesntHaveRelation("posts", "status", "=", "flagged")` | Нет постов, отвечающих условию, в том числе если постов нет вообще |
-| `WhereDoesntHave("posts", query)` | Нет постов, подходящих под `query`, в том числе если постов нет вообще |
+| `DoesntHaveWhere("posts", query)` | Нет постов, подходящих под `query`, в том числе если постов нет вообще |
 
 Название с точками задаёт последовательный переход по отношениям. Например, `Has("posts.comments")` оставляет пользователей, у которых есть пост хотя бы с одним комментарием, а `WhereRelationEq("posts.tags", "name", "go")` — пользователей, у которых есть пост с тегом `go`.
 
-Каждый из этих методов присоединяет своё условие к предыдущим через `and`. Чтобы присоединить его через `or`, используйте `OrHas`, `OrDoesntHave`, `OrWhereRelation`, `OrWhereRelationEq`, `OrWhereDoesntHaveRelation`, `OrWhereDoesntHaveRelationEq`, `OrWhereHas` или `OrWhereDoesntHave`. Например, этот запрос найдёт пользователей, которые написали пост, набравший больше 10 голосов, или имеют почтовый адрес в домене `laravel.com`:
+Каждый из этих методов присоединяет своё условие к предыдущим через `and`. Чтобы присоединить его через `or`, используйте `OrHas`, `OrDoesntHave`, `OrWhereRelation`, `OrWhereRelationEq`, `OrWhereDoesntHaveRelation`, `OrWhereDoesntHaveRelationEq`, `OrHasWhere` или `OrDoesntHaveWhere`. Например, этот запрос найдёт пользователей, которые написали пост, набравший больше 10 голосов, или имеют почтовый адрес в домене `laravel.com`:
 
 ```go
 users, err := model.Query[models.User]().
 	WhereLike("email", "%@laravel.com", false).
 	OrWhereRelation("posts", "votes", ">", 10).
+	Get(r)
+```
+
+<a name="filtering-by-a-parent-model"></a>
+### Фильтрация по родительской модели
+
+Чтобы найти посты пользователя, передайте указатель на него в `WhereBelongsTo`. Laravel возьмёт ключи из [отношения `belongs_to`](#belongs-to), поэтому указывать внешний ключ в запросе не нужно. Если у `Post` только одно отношение к родительской модели `User`, название отношения можно опустить:
+
+```go
+posts, err := model.Query[models.Post]().WhereBelongsTo(&user).Get(r)
+```
+
+Если у `Post` есть оба отношения к модели `User` (`User` и `Editor`), передайте название отношения после указателя на пользователя. Например, укажите `"user"`, чтобы найти посты, которые он написал:
+
+```go
+posts, err := model.Query[models.Post]().WhereBelongsTo(&user, "user").Get(r)
+```
+
+Чтобы найти посты, которые пользователь написал или отредактировал, добавьте в цепочку вызов `OrWhereBelongsTo` с отношением `"editor"`:
+
+```go
+posts, err := model.Query[models.Post]().
+	WhereBelongsTo(&user, "user").
+	OrWhereBelongsTo(&user, "editor").
 	Get(r)
 ```
 
@@ -532,21 +590,21 @@ users, err := model.Query[models.User]().
 prolific, err := model.Query[models.User]().HasCount("posts", ">=", 3).Get(r)
 ```
 
-Чтобы подсчитать только часть связанных моделей, используйте `WhereHasCount`. Этот метод также принимает функцию, которая добавляет условия в запрос к связанной модели. Такой запрос найдёт пользователей, у которых есть хотя бы три поста, каждый из которых набрал больше 10 голосов:
+Чтобы подсчитать только часть связанных моделей, используйте `HasCountWhere`. Этот метод также принимает функцию, которая добавляет условия в запрос к связанной модели. Такой запрос найдёт пользователей, у которых есть хотя бы три поста, каждый из которых набрал больше 10 голосов:
 
 ```go
 popular, err := model.Query[models.User]().
-	WhereHasCount("posts", ">=", 3, func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
+	HasCountWhere("posts", ">=", 3, func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
 		return q.WhereGt("votes", 10)
 	}).
 	Get(r)
 ```
 
-В функции, переданной в `WhereHas`, тоже можно проверить число связанных моделей. Например, этот запрос найдёт пользователей, у которых есть пост с пятью или более комментариями:
+В функции, переданной в `HasWhere`, тоже можно проверить число связанных моделей. Например, этот запрос найдёт пользователей, у которых есть пост с пятью или более комментариями:
 
 ```go
 discussed, err := model.Query[models.User]().
-	WhereHas("posts", func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
+	HasWhere("posts", func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
 		return q.HasCount("comments", ">=", 5)
 	}).
 	Get(r)
@@ -572,7 +630,7 @@ busiest, err := model.Query[models.User]().
 Допустим, на странице показаны 25 постов и имя автора каждого из них. Если искать автора каждого поста в цикле, получится 26 запросов: один для постов и по одному на каждого автора. При жадной загрузке достаточно двух запросов. Передайте название отношения в `With`, и Laravel загрузит его для каждой модели, которую вернёт запрос:
 
 ```go
-posts, err := model.Query[models.Post]().With("user").Latest("created_at").Get(r)
+posts, err := model.Query[models.Post]().With("user").Latest().Get(r)
 if err != nil {
 	return web.Fail(err)
 }
@@ -600,11 +658,11 @@ posts, err := model.Query[models.Post]().With("user", "comments.user").Get(r)
 <a name="constraining-eager-loads"></a>
 ### Ограничения при жадной загрузке
 
-Иногда нужны лишь некоторые из связанных моделей. Например, в списке авторов можно показать по три последних опубликованных поста каждого автора. Чтобы при жадной загрузке отфильтровать или отсортировать связанные модели либо ограничить их число, используйте `WithQuery`. Метод принимает название отношения и функцию, которая получает конструктор запросов связанной модели и дополняет запрос для её загрузки:
+Иногда нужны лишь некоторые из связанных моделей. Например, в списке авторов можно показать по три последних опубликованных поста каждого автора. Чтобы при жадной загрузке отфильтровать или отсортировать связанные модели либо ограничить их число, используйте `WithWhere`. Метод принимает название отношения и функцию, которая получает конструктор запросов связанной модели и дополняет запрос для её загрузки:
 
 ```go
 users, err := model.Query[models.User]().
-	WithQuery("posts", func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
+	WithWhere("posts", func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
 		return q.WhereNotNull("published_at").Latest("published_at").Limit(3)
 	}).
 	Get(r)
@@ -616,19 +674,29 @@ users, err := model.Query[models.User]().
 
 ```go
 users, err := model.Query[models.User]().
-	WithQuery("posts", func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
+	WithWhere("posts", func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
 		return q.
 			WhereNotNull("published_at").
 			Latest("published_at").
 			Limit(3).
-			WithQuery("comments", func(q *model.Builder[models.Comment]) *model.Builder[models.Comment] {
+			WithWhere("comments", func(q *model.Builder[models.Comment]) *model.Builder[models.Comment] {
 				return q.WhereEq("approved", true)
 			})
 	}).
 	Get(r)
 ```
 
-Если передать в `WithQuery` название с точками, условия применятся только к последнему отношению, а предшествующие отношения Laravel загрузит целиком. Например, `WithQuery("posts.comments", ...)` загрузит все посты каждого пользователя, но только те комментарии, которые отвечают условиям запроса.
+Если передать в `WithWhere` название с точками, условия применятся только к последнему отношению, а предшествующие отношения Laravel загрузит целиком. Например, `WithWhere("posts.comments", ...)` загрузит все посты каждого пользователя, но только те комментарии, которые отвечают условиям запроса.
+
+Метод `WithWhere` оставляет в результате всех пользователей, даже если ни один из их постов не отвечает условиям. Чтобы загрузить посты и исключить пользователей без постов, используйте `WithRequired("posts")`. Чтобы оставить только пользователей хотя бы с одним опубликованным постом и загрузить только опубликованные посты, используйте `WithRequiredWhere`:
+
+```go
+authors, err := model.Query[models.User]().
+	WithRequiredWhere("posts", func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
+		return q.WhereNotNull("published_at")
+	}).
+	Get(r)
+```
 
 <a name="counting-related-models"></a>
 ### Подсчёт связанных моделей
@@ -660,11 +728,11 @@ for _, post := range posts {
 }
 ```
 
-Чтобы подсчитать только часть связанных моделей, используйте `WithCountQuery`. Как и `WithQuery`, этот метод принимает функцию, которая добавляет условия в запрос к связанной модели. Например, этот запрос подсчитает одобренные комментарии к каждому посту:
+Чтобы подсчитать только часть связанных моделей, используйте `WithCountWhere`. Как и `WithWhere`, этот метод принимает функцию, которая добавляет условия в запрос к связанной модели. Например, этот запрос подсчитает одобренные комментарии к каждому посту:
 
 ```go
 posts, err := model.Query[models.Post]().
-	WithCountQuery("comments", func(q *model.Builder[models.Comment]) *model.Builder[models.Comment] {
+	WithCountWhere("comments", func(q *model.Builder[models.Comment]) *model.Builder[models.Comment] {
 		return q.WhereEq("approved", true)
 	}).
 	Get(r)
@@ -678,6 +746,8 @@ Laravel может не только подсчитывать связанные
 ```go
 // models/user.go
 type User struct {
+	model.Model
+
 	ID int64 `json:"id"`
 	// ...
 
@@ -725,7 +795,7 @@ for _, user := range users {
 
 ```go
 func Show(r *web.Request) *web.Response {
-	user, err := model.FromRoute[models.User](r, "user")
+	user, err := model.FromRoute[models.User](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -744,10 +814,10 @@ func Show(r *web.Request) *web.Response {
 err := model.LoadMany(r, users, "posts", "profile")
 ```
 
-Чтобы [задать ограничения при загрузке](#constraining-eager-loads), передайте в `model.LoadQuery` или `model.LoadManyQuery` функцию, которая дополняет запрос к связанным моделям, как при вызове `WithQuery`. Например, на странице профиля можно показать только пять последних опубликованных постов пользователя:
+Чтобы [задать ограничения при загрузке](#constraining-eager-loads), передайте в `model.LoadWhere` или `model.LoadManyWhere` функцию, которая дополняет запрос к связанным моделям, как при вызове `WithWhere`. Например, на странице профиля можно показать только пять последних опубликованных постов пользователя:
 
 ```go
-err := model.LoadQuery(
+err := model.LoadWhere(
 	r,
 	&user,
 	"posts",
@@ -757,9 +827,9 @@ err := model.LoadQuery(
 )
 ```
 
-Как и в случае с `WithQuery`, ограничение `Limit` в `LoadManyQuery` применяется к связанным моделям каждой модели отдельно. Поэтому для каждого пользователя в slice загрузится не больше пяти постов.
+Как и в случае с `WithWhere`, ограничение `Limit` в `LoadManyWhere` применяется к связанным моделям каждой модели отдельно. Поэтому для каждого пользователя в slice загрузится не больше пяти постов.
 
-`Load` и `LoadMany` при каждом вызове выполняют запросы и заменяют содержимое полей отношений. Если у части моделей отношение уже может быть загружено, используйте `model.LoadMissing` или `model.LoadManyMissing`. Например, helper может готовить ленту постов с авторами, а в некоторых местах его вызывают после загрузки авторов через `With`. `LoadManyMissing` загружает авторов только для постов, у которых поле `User` равно nil. Если у всех постов авторы уже загружены, запроса не будет:
+`Load` и `LoadMany` заменяют значения в полях отношений. Чтобы сохранить уже загруженные отношения, используйте `model.LoadMissing` или `model.LoadManyMissing`. Например, этот helper загружает авторов постов для ленты. Он пропускает посты, для которых авторов уже загружали, даже если предыдущий запрос не нашёл автора:
 
 ```go
 func withAuthors(ctx context.Context, posts []models.Post) error {
@@ -769,13 +839,14 @@ func withAuthors(ctx context.Context, posts []models.Post) error {
 
 Если в названии есть точки, уже загруженные отношения пропускаются на каждом уровне. Например, `model.LoadManyMissing(r, users, "posts.comments")` загружает посты только для пользователей, у которых они ещё не загружены, а затем загружает комментарии ко всем постам без загруженных комментариев, включая посты, загруженные ранее.
 
+<a name="loading-counts-and-aggregates"></a>
 #### Загрузка результатов подсчёта и агрегатов
 
 Для уже полученной модели тоже можно подсчитать связанные модели или [агрегировать значения их столбцов](#sums-extremes-averages-and-existence). `model.LoadCount` заполняет поле для результата подсчёта, как это делает `WithCount` в запросе, а `model.LoadSum`, `LoadAvg`, `LoadMin`, `LoadMax` и `LoadExists` заполняют поля агрегатов. Например, этот обработчик возвращает пользователя из маршрута, его `PostsCount` и общее число голосов за его посты:
 
 ```go
 func Show(r *web.Request) *web.Response {
-	user, err := model.FromRoute[models.User](r, "user")
+	user, err := model.FromRoute[models.User](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -800,7 +871,7 @@ func Show(r *web.Request) *web.Response {
 После загрузки отношения его поле содержит связанные модели, которые можно читать как любое другое поле. В `post.User` хранится `*User`, а в `post.Comments` — `[]Comment`, по которому можно пройти циклом:
 
 ```go
-post, err := model.Query[models.Post]().With("user", "comments").FromRoute(r, "post")
+post, err := model.Query[models.Post]().With("user", "comments").FromRoute(r)
 if err != nil {
 	return web.Fail(err)
 }
@@ -812,15 +883,28 @@ for _, comment := range post.Comments {
 }
 ```
 
-Указатель или slice со значением nil означает, что отношение не загрузили. После загрузки отношения `has_many` или `belongs_to_many` в поле будет ненулевой slice, даже если связанных моделей нет. Для загруженного отношения `belongs_to` или `has_one`, у которого нет связанной модели, поле остаётся nil. Поэтому, если отношение могло остаться незагруженным или у него может не быть связанной модели, проверьте поле, прежде чем читать данные через него:
+<a name="checking-whether-a-relationship-is-loaded"></a>
+#### Загружено ли отношение
+
+Допустим, рядом с постом без редактора нужно показать надпись «Нет редактора». Если `post.Editor` равно nil, по одному этому значению нельзя понять, отсутствует редактор или запрос не загрузил отношение. Чтобы различить эти случаи, передайте в `RelationLoaded` то же название отношения, которое передали бы в `With`:
 
 ```go
-if post.Editor != nil {
+if !post.RelationLoaded("editor") {
+	return
+}
+
+if post.Editor == nil {
+	fmt.Println("No editor")
+} else {
 	fmt.Println("Edited by", post.Editor.Name)
 }
 ```
 
-Результат подсчёта или агрегат заполняет только своё поле. Например, `WithCount("comments")` заполняет `CommentsCount`, а в `Comments` оставляет nil, поэтому `LoadMissing` всё равно загрузит комментарии. Аналогично, для загруженного отношения `belongs_to` или `has_one` без связанной модели поле остаётся nil, поэтому `LoadMissing` и `LoadManyMissing` выполнят запрос для этого отношения повторно.
+`RelationLoaded` читает состояние, которое `model.Model` хранит в каждой записи. Метод никогда не выполняет запрос к базе данных. Для вложенного отношения вроде `comments.user` вызовите `comment.RelationLoaded("user")` у комментария. Если у поста нет комментариев, при загрузке `comments` получится пустой slice, а `post.RelationLoaded("comments")` вернёт `true`.
+
+Загрузка результата подсчёта или агрегата не загружает само отношение. Например, `WithCount("comments")` заполняет `CommentsCount`, а в `Comments` оставляет nil, поэтому `LoadMissing` всё равно загрузит комментарии.
+
+Если изменить `editor_id` с помощью `model.Update` или `model.Save`, `LoadMissing` сохранит результат прежней загрузки, даже если тогда редактор не нашёлся. Чтобы загрузить нового редактора, вызовите `model.Load(r, &post, "editor")` или [загрузите пост заново](models.md#reloading-from-the-database). Если новый редактор уже получен, [свяжите модели](#creating-related-models), чтобы обновить оба поля сразу.
 
 > [!WARNING]
 > Чтение данных через незагруженное отношение, например обращение к `post.User.Name` после запроса без `With("user")`, вызывает панику из-за разыменования нулевого указателя. Цикл по незагруженному отношению `has_many` не вызовет паники, но и не найдёт ни одной модели. Если на странице забыть про `With("comments")`, она отобразится без комментариев, а не завершится ошибкой.
@@ -828,7 +912,7 @@ if post.Editor != nil {
 <a name="creating-related-models"></a>
 ## Создание и обновление связанных моделей
 
-Когда читатель оставляет комментарий к посту, в столбце `post_id` нового комментария должен храниться ID поста. Вместо того чтобы задавать ID вручную, можно создать комментарий через отношение `comments` поста. Передайте в `model.CreateRelated` пост, название отношения и комментарий. Laravel заполнит `post_id`, а затем создаст комментарий так же, как при вызове [`model.Create`](models.md#creating-models):
+Когда читатель оставляет комментарий к посту, в столбце `post_id` нового комментария должен храниться ID поста. Функция `model.CreateRelated` заполняет `post_id` перед созданием комментария. Название отношения можно указать явно, как в `model.CreateRelated(r, &post, &comment, "comments")`. Если у `Post` только одно отношение к комментариям допускает запись, после запроса передайте только пост и комментарий:
 
 ```go
 type StoreComment struct {
@@ -842,7 +926,7 @@ func (f *StoreComment) Rules() validation.Rules {
 }
 
 func Store(r *web.Request) *web.Response {
-	post, err := model.FromRoute[models.Post](r, "post")
+	post, err := model.FromRoute[models.Post](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -853,7 +937,7 @@ func Store(r *web.Request) *web.Response {
 	}
 
 	comment := models.Comment{UserID: r.User[models.User]().ID, Body: form.Body}
-	if err := model.CreateRelated(r, &post, "comments", &comment); err != nil {
+	if err := model.CreateRelated(r, &post, &comment); err != nil {
 		return web.Fail(err)
 	}
 
@@ -863,20 +947,22 @@ func Store(r *web.Request) *web.Response {
 
 После этого `comment` содержит свой новый ID и `post_id`. Если у отношения заданы собственные ключи (`foreign_key=author_email,local_key=email`), Laravel заполнит соответствующие столбцы. `model.CreateRelated` работает с отношениями `has_one`, `has_many`, `morph_one`, `morph_many` и с отношениями через промежуточные таблицы.
 
+Чтобы сразу задать внешний ключ, а комментарий сохранить позже, вызовите `model.Relate(&post, &comment)`. Название отношения можно передать явно, как в `model.Relate(&post, &comment, "comments")`. Функция `Relate` не пишет в базу данных, поэтому не может связать модели через промежуточную таблицу.
+
 Для отношения `belongs_to_many` функция `model.CreateRelated` вставляет связанную модель и строку промежуточной таблицы, которая её связывает, в одной транзакции. Например, этот код создаёт тег и добавляет его к посту. Если вставить строку в промежуточную таблицу не удастся, Laravel откатит и создание тега:
 
 ```go
 tag := models.Tag{Name: "Go"}
-if err := model.CreateRelated(r, &post, "tags", &tag); err != nil {
+if err := model.CreateRelated(r, &post, &tag); err != nil {
 	return web.Fail(err)
 }
 ```
 
-Чтобы создать несколько связанных моделей сразу, передайте slice в `model.CreateManyRelated`. Как и [`model.CreateMany`](models.md#creating-many-models), эта функция создаёт все модели в одной транзакции. Если хотя бы одна вставка завершится ошибкой, Laravel не создаст ни одной из них:
+Чтобы создать несколько связанных моделей сразу, передайте slice в `model.CreateManyRelated`. Название отношения можно передать после slice, как в `model.CreateManyRelated(r, &post, tags, "tags")`. Как и [`model.CreateMany`](models.md#creating-many-models), эта функция создаёт все модели в одной транзакции. Если хотя бы одна вставка завершится ошибкой, Laravel не создаст ни одной из них:
 
 ```go
 tags := []models.Tag{{Name: "Go"}, {Name: "Laravel"}}
-if err := model.CreateManyRelated(r, &post, "tags", tags); err != nil {
+if err := model.CreateManyRelated(r, &post, tags); err != nil {
 	return web.Fail(err)
 }
 ```
@@ -887,17 +973,23 @@ if err := model.CreateManyRelated(r, &post, "tags", tags); err != nil {
 
 ```go
 post := models.Post{Title: "Release notes"}
-model.Associate(&post, "user", r.User[models.User]())
+model.Associate(&post, r.User[models.User](), "user")
 
 if err := model.Create(r, &post); err != nil {
 	return web.Fail(err)
 }
 ```
 
-Чтобы передать существующий пост другому автору, например по решению редактора, свяжите пост с новым автором и сохраните его с помощью [`model.Save`](models.md#saving-every-column):
+Если у `Post` только одно отношение к родительской модели `User`, аргумент `"user"` в вызове `model.Associate` можно опустить:
 
 ```go
-model.Associate(&post, "user", &author)
+model.Associate(&post, r.User[models.User]())
+```
+
+Чтобы сменить автора существующего поста, свяжите пост с новым автором и сохраните его с помощью [`model.Save`](models.md#saving-every-column):
+
+```go
+model.Associate(&post, &author)
 
 if err := model.Save(r, &post); err != nil {
 	return web.Fail(err)
@@ -907,23 +999,23 @@ if err := model.Save(r, &post); err != nil {
 <a name="attaching-and-syncing-join-rows"></a>
 ## Добавление и синхронизация строк промежуточной таблицы
 
-В отношении `has_many` внешний ключ находится в таблице связанной модели. Отношение `belongs_to_many` хранит связи в промежуточной таблице, например в `post_tag` между `posts` и `tags`. Чтобы добавлять, удалять, синхронизировать и переключать связи, можно использовать функции пакета `model`. Эти функции сами вставляют и удаляют строки. Каждая принимает контекст, указатель на модель, название отношения и связанные модели или их ID.
+В отношении `has_many` внешний ключ находится в таблице связанной модели. Отношение `belongs_to_many` хранит связи в промежуточной таблице, например в `post_tag` между `posts` и `tags`. Чтобы добавлять, удалять, синхронизировать и переключать связи, можно использовать функции пакета `model`. Эти функции сами вставляют и удаляют строки.
 
-Чтобы связать модели, передайте добавляемые модели или их ID в `model.Attach`. Например, если выбор тега сохраняется при каждом нажатии, один тег можно добавить к посту через маршрут вида `/posts/{post}/tags/{tag}`:
+Чтобы добавить тег к посту, передайте тег в `model.Attach`. Laravel найдёт у поста единственное отношение к тегам через промежуточную таблицу. Например, если выбор тега сохраняется при каждом нажатии, один тег можно добавить к посту через маршрут вида `/posts/{post}/tags/{tag}`:
 
 ```go
 func AddTag(r *web.Request) *web.Response {
-	post, err := model.FromRoute[models.Post](r, "post")
+	post, err := model.FromRoute[models.Post](r)
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	tag, err := model.FromRoute[models.Tag](r, "tag")
+	tag, err := model.FromRoute[models.Tag](r)
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	if err := model.Attach(r, &post, "tags", tag); err != nil {
+	if err := model.Attach(r, &post, tag); err != nil {
 		return web.Fail(err)
 	}
 
@@ -931,12 +1023,28 @@ func AddTag(r *web.Request) *web.Response {
 }
 ```
 
-`Attach` принимает любое число сохранённых моделей или их ID: `model.Attach(r, &post, "tags", tag1, tag2)` или `model.Attach(r, &post, "tags", 1, 2)`. Функция пытается вставить строку в промежуточную таблицу, даже если тег уже привязан. В этом случае вставка нарушит ограничение уникального индекса. Если некоторые теги уже могут быть привязаны, используйте `Sync`.
+`Attach` принимает сохранённые модели или указатели на них, как в `model.Attach(r, &post, tag1, tag2)` или `model.Attach(r, &post, tags...)`. Функция пытается вставить строку в промежуточную таблицу, даже если тег уже привязан. В этом случае вставка нарушит ограничение уникального индекса.
 
-Чтобы удалить связи, сохранив сами связанные модели, передайте модели или их ID в `model.Detach`. Функция вернёт число удалённых строк промежуточной таблицы:
+Если у поста уже могут быть некоторые из этих тегов, используйте `model.AttachMissing`, чтобы добавить только недостающие. Например, если у поста уже есть тег `tutorial`, этот вызов добавит только `release` и сохранит все имеющиеся теги:
 
 ```go
-removed, err := model.Detach(r, &post, "tags", tag)
+changes, err := model.AttachMissing(r, &post, tutorial, release)
+```
+
+В `changes.Attached` находятся модели, которые вы добавили.
+
+Чтобы удалить связи, сохранив сами связанные модели, передайте модели в `model.Detach`. Функция вернёт число удалённых строк промежуточной таблицы:
+
+```go
+removed, err := model.Detach(r, &post, tag)
+```
+
+Если у поста несколько отношений к тегам, укажите нужное, как в `model.AttachTo(r, &post, "tags", tag)`. Те же варианты вызова с названием отношения используйте, если вместо моделей у вас есть ID или UUID. Если передать ID, в `changes.Attached` будут ID:
+
+```go
+err := model.AttachTo(r, &post, "tags", tag.ID)
+changes, err := model.AttachMissingTo(r, &post, "tags", ids...)
+removed, err := model.DetachFrom(r, &post, "tags", tag.ID)
 ```
 
 Если форма отправляет полный набор связанных моделей, который должен быть у модели, используйте `model.Sync`. Например, так можно сохранить теги, выбранные автором при редактировании поста. В одной транзакции функция добавит связи для ещё не привязанных ID и удалит связи для тех ID, которых нет в списке. Чтобы убрать все теги, передайте пустой список:
@@ -953,7 +1061,7 @@ func (f *PostTags) Rules() validation.Rules {
 }
 
 func UpdateTags(r *web.Request) *web.Response {
-	post, err := model.FromRoute[models.Post](r, "post")
+	post, err := model.FromRoute[models.Post](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -977,7 +1085,7 @@ func UpdateTags(r *web.Request) *web.Response {
 _, err := model.Toggle(r, &post, "tags", []int64{tutorial.ID, release.ID})
 ```
 
-`Sync` и `Toggle` возвращают `model.Changes`. Поля `Attached` и `Detached` содержат соответственно ID моделей, с которыми добавлены и удалены связи. В поле `Updated` перечислены ID уже связанных моделей, строки которых в промежуточной таблице записала функция [`SyncWith`](#writing-join-row-columns). Например, можно уведомить подписчиков каждого нового тега:
+`Sync` и `Toggle` возвращают `model.Changes`. Поля `Attached` и `Detached` содержат соответственно ID моделей, с которыми добавлены и удалены связи. В поле `Updated` перечислены ID, для которых вызов обновил существующие [строки промежуточной таблицы](#writing-join-row-columns). Например, можно уведомить подписчиков каждого нового тега:
 
 ```go
 changes, err := model.Sync(r, &post, "tags", form.TagIDs)
@@ -993,7 +1101,7 @@ if len(changes.Attached) > 0 {
 <a name="writing-join-row-columns"></a>
 ### Запись значений в столбцы промежуточной таблицы
 
-В промежуточной таблице часто хранятся и другие данные помимо двух ключей. Например, пользователь может иметь каждую роль на определённом уровне, поэтому в таблице `role_user` наряду со столбцом `level` есть столбцы `user_id` и `role_id`. Когда администратор назначает пользователю роль, на странице администрирования он указывает и уровень. Функции `model.AttachWith` и `model.SyncWith` принимают map, в которой каждому ID связанной модели соответствуют значения столбцов её строки в промежуточной таблице:
+В промежуточной таблице часто хранятся и другие данные помимо двух ключей. Например, пользователь может иметь каждую роль на определённом уровне, поэтому в таблице `role_user` наряду со столбцами `user_id` и `role_id` есть столбец `level`. Когда администратор назначает пользователю роль, на странице администрирования он указывает и уровень. Функции `model.AttachWith` и `model.SyncWith` принимают map, в которой каждому ID связанной модели соответствуют значения столбцов её строки в промежуточной таблице:
 
 ```go
 type GrantRole struct {
@@ -1009,7 +1117,7 @@ func (f *GrantRole) Rules() validation.Rules {
 }
 
 func Grant(r *web.Request) *web.Response {
-	user, err := model.FromRoute[models.User](r, "user")
+	user, err := model.FromRoute[models.User](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -1019,9 +1127,9 @@ func Grant(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	err = model.AttachWith(r, &user, "roles", map[int64]db.Values{
+	err = model.AttachWith(r, &user, map[int64]db.Values{
 		form.RoleID: {"level": form.Level},
-	})
+	}, "roles")
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -1046,10 +1154,18 @@ for _, roleID := range changes.Updated {
 }
 ```
 
+Если нужно назначить роль или изменить её уровень, используйте `model.AttachMissingWith`, чтобы сохранить остальные роли пользователя. И `AttachWith`, и `AttachMissingWith` принимают модели или указатели в качестве ключей map. Используйте указатели, если модель содержит slice или map. Если передаёте ID или подходит несколько отношений, укажите название отношения последним аргументом. В `Attached` попадут только что назначенные роли, а в `Updated` — ранее назначенные роли, для которых вызов изменил строки промежуточной таблицы:
+
+```go
+changes, err := model.AttachMissingWith(r, &user, map[*models.Role]db.Values{
+	&editor: {"level": "member"},
+})
+```
+
 Чтобы изменить столбцы одной строки промежуточной таблицы без добавления или удаления связей, передайте связанную модель или её ID и новые значения столбцов в `model.UpdateJoinRow`. Если у пользователя нет этой роли, `UpdateJoinRow` ничего не изменит:
 
 ```go
-err := model.UpdateJoinRow(r, &user, "roles", owner, db.Values{"level": "member"})
+err := model.UpdateJoinRow(r, &user, owner, db.Values{"level": "member"})
 ```
 
 Чтобы создать и назначить новую роль за один шаг, выполните обе операции записи в одной [транзакции](database.md#transactions). Тогда при ошибке назначения новая роль не останется в базе данных. Передайте `ctx` транзакции в каждую операцию записи:
@@ -1061,8 +1177,8 @@ err := db.Transaction(r, func(ctx context.Context) error {
 		return err
 	}
 
-	return model.AttachWith(ctx, &user, "roles", map[int64]db.Values{
-		role.ID: {"level": "owner"},
+	return model.AttachWith(ctx, &user, map[*models.Role]db.Values{
+		&role: {"level": "owner"},
 	})
 })
 ```
@@ -1078,9 +1194,15 @@ err := db.Transaction(r, func(ctx context.Context) error {
 // models/role.go
 package models
 
-import "time"
+import (
+	"time"
+
+	"go.laravel.com/model"
+)
 
 type Role struct {
+	model.Model
+
 	ID   int64  `json:"id"`
 	Name string `json:"name"`
 }
@@ -1108,6 +1230,8 @@ type UserRole struct {
 ```go
 // models/user.go
 type User struct {
+	model.Model
+
 	ID int64 `json:"id"`
 	// ...
 
@@ -1122,7 +1246,7 @@ type User struct {
 
 ```go
 func Show(r *web.Request) *web.Response {
-	user, err := model.Query[models.User]().With("roles").FromRoute(r, "user")
+	user, err := model.Query[models.User]().With("roles").FromRoute(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -1159,21 +1283,21 @@ role, err := model.Related[models.UserRole](&user, "roles").Find(r, 2)
 <a name="filtering-and-ordering-by-join-row-columns"></a>
 ### Фильтрация и сортировка по столбцам промежуточной таблицы
 
-Иногда нужны только связанные модели, строки которых в промежуточной таблице отвечают условию, например роли, у которых пользователь указан владельцем. В запросе для отношения `belongs_to_many` присоединяется промежуточная таблица, поэтому её столбцы можно использовать в условиях, если указывать имя таблицы перед именем столбца (`role_user.level`). Это работает в запросах `model.Related` и в функциях, переданных в `WithQuery`, `WithCountQuery`, `WhereHas` и `WhereDoesntHave`. Например, этот запрос для каждого пользователя загрузит роли, которыми он владеет, начиная с последних назначенных:
+Иногда нужны только связанные модели, строки которых в промежуточной таблице отвечают условию, например роли, у которых пользователь указан владельцем. В запросе для отношения `belongs_to_many` присоединяется промежуточная таблица, поэтому её столбцы можно использовать в условиях, если указывать имя таблицы перед именем столбца (`role_user.level`). Это работает в запросах `model.Related` и в функциях, переданных в `WithWhere`, `WithCountWhere`, `HasWhere` и `DoesntHaveWhere`. Например, этот запрос для каждого пользователя загрузит роли, которыми он владеет, начиная с последних назначенных:
 
 ```go
 users, err := model.Query[models.User]().
-	WithQuery("roles", func(q *model.Builder[models.UserRole]) *model.Builder[models.UserRole] {
+	WithWhere("roles", func(q *model.Builder[models.UserRole]) *model.Builder[models.UserRole] {
 		return q.WhereEq("role_user.level", "owner").Latest("role_user.created_at")
 	}).
 	Get(r)
 ```
 
-Чтобы найти пользователей, которые владеют хотя бы одной ролью, добавьте в `WhereHas` условие по столбцу промежуточной таблицы:
+Чтобы найти пользователей, которые владеют хотя бы одной ролью, добавьте в `HasWhere` условие по столбцу промежуточной таблицы:
 
 ```go
 owners, err := model.Query[models.User]().
-	WhereHas("roles", func(q *model.Builder[models.Role]) *model.Builder[models.Role] {
+	HasWhere("roles", func(q *model.Builder[models.Role]) *model.Builder[models.Role] {
 		return q.WhereEq("role_user.level", "owner")
 	}).
 	Get(r)
@@ -1228,12 +1352,18 @@ func createCommentsTable(ctx context.Context) error {
 // models/comment.go
 package models
 
-import "time"
+import (
+	"time"
+
+	"go.laravel.com/model"
+)
 
 // Commentable is a model that users comment on: a *Post or a *Video.
 type Commentable interface{ commentable() }
 
 type Comment struct {
+	model.Model
+
 	ID              int64     `json:"id"`
 	Body            string    `json:"body"`
 	CommentableType string    `json:"commentable_type"`
@@ -1283,6 +1413,8 @@ return laravel.Options{
 ```go
 // models/post.go
 type Post struct {
+	model.Model
+
 	ID    int64  `json:"id"`
 	Title string `json:"title"`
 
@@ -1293,15 +1425,15 @@ type Post struct {
 
 Отношение `morph_one` задаётся так же, как `morph_many`, если у родительской модели не больше одной связанной строки, например одного изображения обложки у поста. В этом примере у `Image` есть поля `ImageableType` и `ImageableID` и отношение `morph_to` в поле `Imageable`, как у `Comment` есть поле `Commentable`.
 
-Отношения `morph_many` и `morph_one` можно использовать с `With`, `Has`, `WhereHas`, `WithCount`, `model.Related` и `model.CreateRelated` так же, как отношения `has_many` и `has_one`. Они читают только строки, в столбце типа которых записано имя полиморфного типа родительской модели. Поэтому комментарии к видео никогда не появятся под постом с тем же ID:
+Отношения `morph_many` и `morph_one` можно использовать с `With`, `Has`, `HasWhere`, `WithCount`, `model.Related` и `model.CreateRelated` так же, как отношения `has_many` и `has_one`. Они читают только строки, в столбце типа которых записано имя полиморфного типа родительской модели. Поэтому комментарии к видео никогда не появятся под постом с тем же ID:
 
 ```go
-post, err := model.Query[models.Post]().With("comments", "image").FromRoute(r, "post")
+post, err := model.Query[models.Post]().With("comments", "image").FromRoute(r)
 if err != nil {
 	return web.Fail(err)
 }
 
-recent, err := model.Related[models.Comment](&post, "comments").Latest("created_at").Limit(10).Get(r)
+recent, err := model.Related[models.Comment](&post).Latest().Limit(10).Get(r)
 ```
 
 В отношении `morph_one` можно также задать [`of_many`](#has-one-of-many), чтобы выбрать одну запись по определённому признаку, например последнее изображение поста:
@@ -1319,7 +1451,7 @@ LatestImage *Image `json:"latest_image,omitzero" model:"morph_one,name=imageable
 func Index(r *web.Request) *web.Response {
 	comments, err := model.Query[models.Comment]().
 		With("commentable").
-		Latest("created_at").
+		Latest().
 		Limit(50).
 		Get(r)
 	if err != nil {
@@ -1341,20 +1473,20 @@ func Index(r *web.Request) *web.Response {
 
 Laravel выполняет один запрос для каждого типа, на который ссылаются комментарии. Поэтому для загрузки 50 комментариев к постам и видео достаточно трёх запросов. Если родительскую модель удалили, после загрузки в поле `Commentable` комментария останется nil.
 
-У каждого типа родительской модели свои отношения, например автор поста или канал видео. Чтобы загрузить эти отношения, вызовите `WithQuery` по одному разу для каждого нужного типа родительской модели. Laravel применит каждую функцию только к запросу для её модели. Этот запрос загрузит все комментарии с их родительскими моделями, а для каждого поста — автора, для каждого видео — канал и теги:
+У каждого типа родительской модели свои отношения, например автор поста или канал видео. Чтобы загрузить эти отношения, вызовите `WithWhere` по одному разу для каждого нужного типа родительской модели. Laravel применит каждую функцию только к запросу для её модели. Этот запрос загрузит все комментарии с их родительскими моделями, а для каждого поста — автора, для каждого видео — канал и теги:
 
 ```go
 comments, err := model.Query[models.Comment]().
-	WithQuery("commentable", func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
+	WithWhere("commentable", func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
 		return q.With("user")
 	}).
-	WithQuery("commentable", func(q *model.Builder[models.Video]) *model.Builder[models.Video] {
+	WithWhere("commentable", func(q *model.Builder[models.Video]) *model.Builder[models.Video] {
 		return q.With("channel", "tags")
 	}).
 	Get(r)
 ```
 
-В названии с точками нельзя указать продолжение пути после отношения `morph_to`, потому что у разных типов родительских моделей разные отношения. Вызов `With("commentable.user")` приведёт к панике и сообщению о том, что нужно использовать `WithQuery`.
+В названии с точками нельзя указать продолжение пути после отношения `morph_to`, потому что у разных типов родительских моделей разные отношения. Вызов `With("commentable.user")` приведёт к панике и сообщению о том, что нужно использовать `WithWhere`.
 
 Отношение `morph_to` можно загрузить и для уже полученных комментариев с помощью `model.Load`, `model.LoadMany` и `model.LoadManyMissing`. Чтобы найти родительскую модель одного комментария, не записывая её в сам комментарий, передайте значения столбцов типа и ключа комментария в [`model.FindMorph`](#writing-polymorphic-relationships):
 
@@ -1367,24 +1499,24 @@ parent, err := model.FindMorph[models.Commentable](r, comment.CommentableType, c
 <a name="filtering-polymorphic-relationships"></a>
 ### Фильтрация по модели, на которую указывает отношение
 
-По отношению `morph_to` можно фильтровать так же, как и по другим отношениям. `Has("commentable")` оставляет комментарии, чья родительская модель ещё существует, а `DoesntHave("commentable")` — комментарии, у которых её уже нет. Чтобы отфильтровать комментарии по столбцам родительской модели, передайте в `WhereHas` функцию, которая принимает конструктор запросов для одного типа родительской модели. Тогда `WhereHas` оставит только комментарии к моделям этого типа. Например, этот запрос найдёт комментарии к постам, в заголовках которых упоминается Go. Комментарии к видео в результат не попадут:
+По отношению `morph_to` можно фильтровать так же, как и по другим отношениям. `Has("commentable")` оставляет комментарии, чья родительская модель ещё существует, а `DoesntHave("commentable")` — комментарии, у которых её уже нет. Чтобы отфильтровать комментарии по столбцам родительской модели, передайте в `HasWhere` функцию, которая принимает конструктор запросов для одного типа родительской модели. Тогда `HasWhere` оставит только комментарии к моделям этого типа. Например, этот запрос найдёт комментарии к постам, в заголовках которых упоминается Go. Комментарии к видео в результат не попадут:
 
 ```go
 aboutGo, err := model.Query[models.Comment]().
-	WhereHas("commentable", func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
+	HasWhere("commentable", func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
 		return q.WhereLike("title", "%Go%", false)
 	}).
 	Get(r)
 ```
 
-Чтобы учесть несколько типов родительских моделей в одном запросе, добавьте второе условие `WhereHas` через `OrWhereHas`. Например, этот запрос найдёт комментарии к постам, в заголовках которых упоминается Go, и к видео, в названиях которых упоминается Go:
+Чтобы учесть несколько типов родительских моделей в одном запросе, добавьте второе условие `HasWhere` через `OrHasWhere`. Например, этот запрос найдёт комментарии к постам, в заголовках которых упоминается Go, и к видео, в названиях которых упоминается Go:
 
 ```go
 aboutGo, err := model.Query[models.Comment]().
-	WhereHas("commentable", func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
+	HasWhere("commentable", func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
 		return q.WhereLike("title", "%Go%", false)
 	}).
-	OrWhereHas("commentable", func(q *model.Builder[models.Video]) *model.Builder[models.Video] {
+	OrHasWhere("commentable", func(q *model.Builder[models.Video]) *model.Builder[models.Video] {
 		return q.WhereLike("name", "%Go%", false)
 	}).
 	Get(r)
@@ -1393,10 +1525,10 @@ aboutGo, err := model.Query[models.Comment]().
 Чтобы найти комментарии к уже полученной модели, передайте её в `WhereBelongsTo`. Метод сравнивает значения обоих столбцов, типа и ключа, поэтому видео с тем же ID, что и у поста, не подойдёт:
 
 ```go
-comments, err := model.Query[models.Comment]().WhereBelongsTo("commentable", &post).Get(r)
+comments, err := model.Query[models.Comment]().WhereBelongsTo(&post).Get(r)
 ```
 
-Запрос `model.Related[models.Comment](&post, "comments")` читает те же строки со стороны родительской модели.
+Запрос `model.Related[models.Comment](&post)` читает те же строки со стороны родительской модели.
 
 Чтобы отфильтровать по типу родительской модели без её экземпляра, сравните значение столбца типа с именем полиморфного типа, которое возвращает `model.MorphName`. Этот запрос найдёт все комментарии к видео:
 
@@ -1413,7 +1545,7 @@ onVideos, err := model.Query[models.Comment]().
 
 ```go
 comment := models.Comment{Body: form.Body}
-if err := model.CreateRelated(r, &post, "comments", &comment); err != nil {
+if err := model.CreateRelated(r, &post, &comment); err != nil {
 	return web.Fail(err)
 }
 ```
@@ -1422,7 +1554,7 @@ if err := model.CreateRelated(r, &post, "comments", &comment); err != nil {
 
 ```go
 comment := models.Comment{Body: "Great video!"}
-model.Associate(&comment, "commentable", &video)
+model.Associate(&comment, &video)
 
 if err := model.Create(r, &comment); err != nil {
 	return web.Fail(err)
@@ -1447,7 +1579,7 @@ func (f *ImageOwner) Rules() validation.Rules {
 }
 
 func UpdateOwner(r *web.Request) *web.Response {
-	image, err := model.FromRoute[models.Image](r, "image")
+	image, err := model.FromRoute[models.Image](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -1462,7 +1594,7 @@ func UpdateOwner(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	model.Associate(&image, "imageable", owner)
+	model.Associate(&image, owner)
 
 	if err := model.Save(r, &image); err != nil {
 		return web.Fail(err)
@@ -1500,6 +1632,8 @@ Tags []Tag `json:"tags,omitzero" model:"morph_to_many,name=taggable"`
 ```go
 // models/tag.go
 type Tag struct {
+	model.Model
+
 	ID   int64  `json:"id"`
 	Name string `json:"name"`
 
@@ -1517,7 +1651,7 @@ if _, err := model.Sync(r, &post, "tags", form.TagIDs); err != nil {
 	return web.Fail(err)
 }
 
-if err := model.Attach(r, &video, "tags", tag.ID); err != nil {
+if err := model.Attach(r, &video, tag); err != nil {
 	return web.Fail(err)
 }
 ```
@@ -1529,7 +1663,7 @@ if err := model.Attach(r, &video, "tags", tag.ID); err != nil {
 
 ```go
 func Show(r *web.Request) *web.Response {
-	user, err := model.Query[models.User]().With("posts").FromRoute(r, "user")
+	user, err := model.Query[models.User]().With("posts").FromRoute(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -1554,8 +1688,11 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-Поле загруженного отношения `belongs_to` или `has_one` без связанной модели тоже равно nil, и `omitzero` также исключает его из ответа. Без `omitzero` каждое незагруженное отношение сериализуется как `null`. Для связанных моделей действуют те же [правила сериализации](models.md#serializing-models), что и для возвращаемой модели. Поэтому поля связанных моделей с тегом `json:"-"` остаются на сервере.
+Для отношений с одной связанной моделью Laravel различает отсутствие записи и незагруженное отношение. Например, с тегом `json:"editor,omitzero"` `web.JSON` и Inertia не включают поле `editor` в ответ, пока вы не загрузите отношение. Если у поста нет редактора, после загрузки в ответе появится `"editor": null`. При прямом вызове `json.Marshal` в Go поле со значением nil в обоих случаях не попадёт в JSON.
 
+Для связанных моделей действуют те же [правила сериализации](models.md#serializing-models), что и для возвращаемой модели. Поэтому поля связанных моделей с тегом `json:"-"` остаются на сервере.
+
+<a name="serializing-aggregates"></a>
 #### Сериализация агрегатов
 
 Количество или агрегат сериализуется под именем из тега `json` своего поля (`comments_count` или `posts_votes`), на одном уровне со столбцами модели:
@@ -1568,8 +1705,9 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-Поля-указатели, например `*int` и `*bool`, остаются nil, пока запрос их не загрузит. Поэтому `omitzero` исключает незагруженные результаты подсчёта и агрегаты из JSON-ответа. Результат подсчёта, равный нулю, по-прежнему сериализуется как `"comments_count": 0`, а загруженный результат проверки наличия при отсутствии связанных моделей — как `"has_posts": false`. Если же задать агрегату обычный тип `int` или `bool`, то запросы, которые его не загружают, всё равно отправят клиенту `0` или `false`. Опция `omitzero` исключит даже загруженные значения, если они равны нулю или `false`.
+Поля-указатели, например `*int` и `*bool`, остаются nil, пока запрос их не загрузит. Поэтому `omitzero` исключает незагруженные результаты подсчёта и агрегаты из JSON-ответа. Результат подсчёта, равный нулю, по-прежнему сериализуется как `"comments_count": 0`, а загруженный результат проверки наличия при отсутствии связанных моделей — как `"has_posts": false`. Если же задать агрегату обычный тип `int` или `bool`, то запросы, которые его не загружают, всё равно отправят клиенту `0` или `false`, а добавление `omitzero` исключит даже загруженные значения, если они равны нулю или `false`.
 
+<a name="serializing-join-rows"></a>
 #### Сериализация строк промежуточной таблицы
 
 Если тип элемента отношения [содержит строку промежуточной таблицы](#defining-join-row-models), эта строка сериализуется внутри каждой связанной модели. Ключ берётся из тега `json` поля, в котором хранится строка, например `join`:
@@ -1592,6 +1730,7 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
+<a name="serializing-polymorphic-relationships"></a>
 #### Сериализация полиморфных отношений
 
 Загруженное отношение `morph_to` сериализуется как модель, которую оно содержит, без поля с типом этой модели. Чтобы узнать тип родительской модели, прочитайте столбец типа комментария (`"commentable_type": "clip"` для видео):

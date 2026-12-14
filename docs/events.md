@@ -6,6 +6,7 @@
     - [Регистрация listener](#registering-listeners)
     - [Один listener для нескольких событий](#listening-for-several-events)
     - [Listener из пакетов](#listeners-from-packages)
+    - [Список listener](#listing-listeners)
 - [Отправка событий](#dispatching-events)
     - [Ошибки](#failures)
     - [Отправка событий в фоне](#dispatching-in-the-background)
@@ -131,6 +132,23 @@ func (q *Quotes) Register(app *laravel.Registrar) error {
 ```
 
 Listener пакета выполняются раньше собственных listener приложения для того же события.
+
+<a name="listing-listeners"></a>
+### Список listener
+
+[Консольная команда](console.md) `event:list` выводит все зарегистрированные listener под названием соответствующего события в порядке их выполнения. Она отмечает listener, которые выполняются [при отправке события](#running-listeners-in-the-transaction), и [listener в queue](#queued-listeners):
+
+```shell
+laravel event:list
+```
+
+Имена сокращаются до имени пакета и имени символа. Передайте `-vv`, чтобы вывести полные пути, `--event`, чтобы оставить только события с указанным фрагментом в имени, или `--json`, чтобы вывести список listener в формате JSON:
+
+```shell
+laravel event:list --event=OrderPlaced
+```
+
+Если listener указан дважды, он выполнится дважды. Такие повторы легко заметить в выводе `event:list`.
 
 <a name="dispatching-events"></a>
 ## Отправка событий

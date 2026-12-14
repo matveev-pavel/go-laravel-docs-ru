@@ -48,7 +48,7 @@
 
 В Laravel есть встроенные средства объектно-реляционного отображения (ORM) для работы с базой данных через обычные структуры Go. Каждой таблице соответствует модель. Через неё можно получать, добавлять, обновлять и удалять записи без шаблонного SQL-кода.
 
-Модель — это структура Go, в которой каждое поле соответствует столбцу, а каждый экземпляр представляет строку. Модели используют тот же [конструктор запросов](queries.md), что и запросы напрямую к таблицам. Базовые структуры и генерация кода им не нужны.
+Модель — это структура Go, которая представляет строку в таблице базы данных. Встройте `model.Model`, чтобы Laravel запоминал, через какое соединение получена строка и какие [отношения](model-relationships.md#reading-loaded-relationships) вы загрузили. Столбцы, включая первичный ключ и метки времени, вы объявляете сами.
 
 Для начала [настройте базу данных](database.md#configuration) и создайте таблицу модели с помощью [миграции](migrations.md). Храните модели в пакете `models` приложения рядом с готовой моделью `User`, по одной модели на файл.
 
@@ -56,9 +56,15 @@
 // models/post.go
 package models
 
-import "time"
+import (
+	"time"
+
+	"go.laravel.com/model"
+)
 
 type Post struct {
+	model.Model
+
 	ID          int64      `json:"id"`
 	UserID      int64      `json:"user_id"`
 	Title       string     `json:"title"`
@@ -106,7 +112,9 @@ func Index(r *web.Request) *web.Response {
 <a name="declaring-models"></a>
 ## Объявление моделей
 
-Модель — это структура Go с полем `ID` и полем для каждого [столбца](#defining-fields). Тип поля в Go определяет, как читать и записывать соответствующий столбец. Для столбцов, допускающих NULL, используются указатели (`*T`).
+Объявите поле `ID` и по одному полю для каждого дополнительного [столбца](#defining-fields). Тип поля в Go определяет, как Laravel читает и записывает соответствующий столбец. Встроенная структура `model.Model` не добавляет столбцов в базу данных и полей в JSON.
+
+Выполнять запросы и сохранять структуру можно и без `model.Model`. В этом случае Laravel распознаёт отношение как загруженное, только если его поле содержит значение, отличное от nil. Функция `model.Is` при этом сравнивает только первичные ключи.
 
 При сериализации моделей в JSON используются стандартные теги `json`. Как выбрать поля для ответов JSON и Inertia, описано в разделе [Сериализация моделей](#serializing-models).
 
@@ -115,7 +123,7 @@ func Index(r *web.Request) *web.Response {
 
 Laravel определяет имена таблиц и столбцов по соглашениям. Для большинства моделей их переопределять не нужно.
 
-| Что именуется | Правило | Как переопределить |
+| Соглашение | Правило | Как переопределить |
 | --- | --- | --- |
 | Таблица | Имя структуры во множественном числе, слова разделены подчёркиваниями и записаны строчными буквами. Для `BlogPost` это `blog_posts`, для `Category` — `categories` | Реализуйте `TableName() string` |
 | Столбец | Имя поля строчными буквами с подчёркиваниями между словами. Для `UserID` это `user_id`, для `PublishedAt` — `published_at`, для `GitHubToken` — `git_hub_token` | Тег `db:"is_admin"` у поля |
@@ -123,6 +131,8 @@ Laravel определяет имена таблиц и столбцов по с
 
 ```go
 type Person struct {
+	model.Model
+
 	ID    int64  `json:"id"`
 	Admin bool   `json:"admin" db:"is_admin"`
 	Notes string `json:"-" db:"-"`
@@ -151,7 +161,7 @@ Laravel определяет способ генерации первичных 
 <a name="defining-fields"></a>
 ### Объявление полей
 
-Каждому полю структуры модели соответствует столбец в её таблице. Для столбцов, допускающих NULL, используйте указатели (`*T`). Поля со значением по умолчанию в базе помечайте тегом `db:",default"`, чтобы их можно было пропустить при создании записей.
+Для столбцов, допускающих NULL, используйте указатели (`*T`). Поля со значением по умолчанию в базе помечайте тегом `db:",default"`, чтобы их можно было пропустить при создании записей.
 
 Например, у модели `Invoice` могут быть числовые поля, в том числе для точных десятичных чисел, а также поля для календарных дат, IP-адресов и меток времени.
 
@@ -165,10 +175,13 @@ import (
 	"uuid"
 
 	"go.laravel.com/date"
+	"go.laravel.com/model"
 	"go.laravel.com/numeric"
 )
 
 type Invoice struct {
+	model.Model
+
 	ID         uuid.UUID       `json:"id"`
 	Number     string          `json:"number"`
 	Subtotal   numeric.Decimal `json:"subtotal"`
@@ -209,6 +222,8 @@ Laravel поддерживает следующие типы полей без �
 
 ```go
 type Order struct {
+	model.Model
+
 	ID        int64     `json:"id"`
 	Status    string    `json:"status" db:",default"`
 	CreatedAt time.Time `json:"created_at"`
@@ -225,7 +240,7 @@ Go не отличает явно заданное нулевое значени
 
 Если в модели есть поля `CreatedAt` и `UpdatedAt` (типа `time.Time` или `*time.Time`, в соответствии с [`table.Timestamps()`](schema.md#column-types)), Laravel автоматически заполняет оба при вызове `model.Create` и меняет `UpdatedAt` при каждом обновлении. Если вы явно задали метку времени до создания модели, Laravel сохранит это значение. Такой приём удобен при импорте старых записей.
 
-Методы запроса к модели (`Update`, `Increment` и `Decrement`) тоже обновляют `updated_at`. В прямых запросах через [`db.Table`](queries.md) метки времени нужно задавать явно, когда они нужны.
+Методы запроса к модели (`Update`, `Increment` и `Decrement`) тоже обновляют `updated_at`. Прямые запросы через [`db.Table`](queries.md) не заполняют метки времени автоматически, поэтому задавайте их явно, когда они нужны.
 
 <a name="enum-columns"></a>
 ### Столбцы с перечислениями
@@ -236,6 +251,8 @@ Go не отличает явно заданное нулевое значени
 // models/customer.go
 package models
 
+import "go.laravel.com/model"
+
 type Plan string
 
 const (
@@ -244,6 +261,8 @@ const (
 )
 
 type Customer struct {
+	model.Model
+
 	ID    int64  `json:"id"`
 	Email string `json:"email"`
 	Plan  Plan   `json:"plan"`
@@ -265,13 +284,15 @@ type Preferences struct {
 }
 
 type User struct {
+	model.Model
+
 	ID          int64                `json:"id"`
 	Email       string               `json:"email"`
 	Preferences db.JSON[Preferences] `json:"preferences"`
 }
 ```
 
-`model.Create` сериализует значение в JSON. При чтении модели данные декодируются в `user.Preferences.V`. Чтобы обновить значение по одному вложенному ключу без замены всего документа JSON, используйте запись со стрелкой (`column->key`) в [`model.Update`](#updating-models). Вызов `model.Update` записывает изменение в SQL и считывает новое значение столбца в структуру. Вызов `Update` у запроса обновляет все подходящие строки одним оператором.
+`model.Create` сериализует значение в JSON. При чтении модели данные декодируются в `user.Preferences.V`. При вызове `model.Update`, `model.Query[T]().Update`, `model.FirstOrCreate` и `model.UpdateOrCreate` можно передать само значение, указатель на него или поле типа `validation.Sometimes` прямо в `db.Values`, без вызова `db.NewJSON`. Чтобы обновить значение по одному вложенному ключу без замены всего документа JSON, используйте запись со стрелкой (`column->key`) в [`model.Update`](#updating-models). Вызов `model.Update` записывает изменение в SQL и считывает новое значение столбца в структуру. Вызов `Update` у запроса обновляет все подходящие строки одним оператором.
 
 ```go
 err := model.Update(r, &user, db.Values{"preferences->theme": "dark"})
@@ -304,6 +325,8 @@ type Money struct {
 }
 
 type Order struct {
+	model.Model
+
 	ID       int64 `json:"id"`
 	Total    Money `json:"total" db:",embed"`
 	Refunded Money `json:"refunded" db:"refund,embed"`
@@ -546,7 +569,7 @@ posts, err := model.Query[models.Post]().
 	Get(r)
 ```
 
-Чтобы scope принимал параметры, возвращайте из функции с параметрами функцию, которая применяет условия к запросу.
+Чтобы scope принимал параметры, возвращайте функцию, которая применяет условия к запросу.
 
 ```go
 func By(userID int64) func(*model.Builder[Post]) *model.Builder[Post] {
@@ -556,12 +579,13 @@ func By(userID int64) func(*model.Builder[Post]) *model.Builder[Post] {
 }
 ```
 
-Чтобы добавить условие в зависимости от входных данных, полученных во время выполнения, используйте `When`.
+Используйте [`WhereContainsIf`](queries.md#conditional-clauses), чтобы искать по заголовкам, только если посетитель ввёл поисковый запрос. Laravel воспринимает `%` и `_` как обычные символы. Чтобы применить сразу несколько условий, используйте `When`.
 
 ```go
 posts, err := model.Query[models.Post]().
-	When(search != "", func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
-		return q.WhereLike("title", "%"+search+"%", false)
+	WhereContainsIf(search != "", "title", search).
+	When(publishedOnly, func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
+		return q.WhereNotNull("published_at").Latest("published_at")
 	}).
 	Get(r)
 ```
@@ -608,10 +632,10 @@ posts, err := model.Query[models.Post]().
 	Get(r)
 ```
 
-Методы `Latest` и `Oldest` сортируют по столбцу с меткой времени, первый по убыванию, второй по возрастанию.
+Методы `Latest()` и `Oldest()` сортируют записи по `created_at`. Первый выводит сначала новые записи, второй — старые. Чтобы отсортировать записи по другому столбцу, передайте его имя, например `Latest("published_at")`.
 
 ```go
-posts, err := model.Query[models.Post]().Latest("created_at").Limit(10).Get(r)
+posts, err := model.Query[models.Post]().Latest().Limit(10).Get(r)
 ```
 
 Чтобы упорядочить модели по значению из другой таблицы, например отсортировать пользователей по времени последнего входа, передайте скалярный подзапрос через [`db.Table`](queries.md) в `OrderBySub` или `OrderBySubDesc`.
@@ -632,7 +656,11 @@ users, err := model.Query[models.User]().OrderBySubDesc(lastLogin).Get(r)
 // models/ticket.go
 package models
 
-import "time"
+import (
+	"time"
+
+	"go.laravel.com/model"
+)
 
 type Priority string
 
@@ -644,6 +672,8 @@ const (
 )
 
 type Ticket struct {
+	model.Model
+
 	ID        int64     `json:"id"`
 	Priority  Priority  `json:"priority"`
 	CreatedAt time.Time `json:"created_at"`
@@ -676,12 +706,14 @@ for _, comment := range post.Comments {
 }
 ```
 
-Метод `model.Is` сравнивает первичные ключи и не учитывает изменения полей в памяти. Он возвращает `false`, если хотя бы один указатель равен `nil` или у хотя бы одной модели нулевой ID. Для сравнения значений полей в тестах используйте `==` или `cmp.Diff`.
+Функция `model.Is` сравнивает первичные ключи и соединения с базой данных, через которые получены записи. Например, у пользователей из архивной и основной баз может быть один и тот же ID `1`. Laravel считает их разными пользователями. Транзакция и соединение, на котором она начата, считаются одним и тем же соединением.
+
+Изменение значения поля, например `Name`, не влияет на сравнение. Функция `model.Is` возвращает `false`, если хотя бы один указатель равен `nil`, хотя бы один ID равен нулю или сведения о соединении есть только у одной модели. Последующие запросы по-прежнему выполняются через соединение, переданное в контексте.
 
 <a name="finding-a-model-from-a-route"></a>
 ## Поиск модели по параметру маршрута
 
-Для маршрута, который ссылается на модель по ключу, например `/posts/{post}`, функция `model.FromRoute` разбирает параметр маршрута и загружает соответствующую запись.
+Функция `model.FromRoute` ищет параметр маршрута по имени типа модели, записанному строчными буквами с подчёркиваниями между словами. Например, для `BlogPost` она читает `{blog_post}`. Так можно загрузить `Post` из `/posts/{post}`.
 
 ```go
 // routes/web.go
@@ -690,7 +722,7 @@ route.Get("/posts/{post}", posts.Show).Name("posts.show")
 
 ```go
 func Show(r *web.Request) *web.Response {
-	post, err := model.FromRoute[models.Post](r, "post")
+	post, err := model.FromRoute[models.Post](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -698,6 +730,8 @@ func Show(r *web.Request) *web.Response {
 	return inertia.Render("Posts/Show", inertia.Props{"post": post})
 }
 ```
+
+Если параметр называется иначе, укажите его имя явно, как в вызове `model.FromRoute[models.Post](r, "article")` для маршрута `/articles/{article}`.
 
 Функция `FromRoute` преобразует параметр в тип поля `ID` модели и возвращает `*db.NotFoundError` (ответ `404`), если параметр не удалось разобрать или подходящей строки нет. Если у вас уже есть ключ нужного типа, например `post.UserID`, вызовите `model.Find` напрямую.
 
@@ -718,7 +752,7 @@ func (Post) RouteKeyName() string { return "slug" }
 Когда вы передаёте модель, при генерации URL автоматически учитывается `RouteKeyName`.
 
 ```go
-return web.RedirectRoute("posts.show", "post", &post) // /posts/hello-world
+return web.RedirectRoute("posts.show", &post) // /posts/hello-world
 ```
 
 Чтобы привязать модель к одному маршруту по другому столбцу и продолжить использовать `id` в остальных маршрутах, укажите имя столбца после двоеточия в пути маршрута.
@@ -733,7 +767,7 @@ route.Get("/blog/{post:slug}", posts.Show).Name("blog.show")
 ```go
 post, err := model.FromRouteBy[models.Post](r, "post", "slug")
 
-post, err = model.Query[models.Post]().Scope(models.Published).FromRoute(r, "post")
+post, err = model.Query[models.Post]().Scope(models.Published).FromRoute(r)
 ```
 
 <a name="nested-models"></a>
@@ -743,12 +777,12 @@ post, err = model.Query[models.Post]().Scope(models.Published).FromRoute(r, "pos
 
 ```go
 func Show(r *web.Request) *web.Response {
-	user, err := model.FromRoute[models.User](r, "user")
+	user, err := model.FromRoute[models.User](r)
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	post, err := model.Related[models.Post](&user, "posts").FromRoute(r, "post")
+	post, err := model.Related[models.Post](&user).FromRoute(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -756,6 +790,8 @@ func Show(r *web.Request) *web.Response {
 	return inertia.Render("Posts/Show", inertia.Props{"user": user, "post": post})
 }
 ```
+
+Если у `User` несколько отношений с `Post`, передайте в `Related` имя нужного отношения. Имя параметра маршрута тоже можно указать явно. Например, `model.Related[models.Post](&user, "published_posts").FromRoute(r, "article")` ищет `{article}` среди опубликованных постов пользователя.
 
 Это работает и для отношений `belongs_to_many`. Например, по маршруту `/teams/{team}/members/{user}` можно найти только участника указанной команды.
 
@@ -770,7 +806,7 @@ if err := model.Create(r, &post); err != nil {
 	return web.Fail(err)
 }
 
-return web.RedirectRoute("posts.show", "post", &post)
+return web.RedirectRoute("posts.show", &post)
 ```
 
 Если вставка нарушает ограничение уникальности, например когда адрес электронной почты уже существует, `db.IsUniqueViolation(err)` возвращает `true`. Так можно вернуть понятную ошибку валидации вместо того, чтобы завершать запрос ошибкой.
@@ -815,11 +851,11 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return web.RedirectRoute("posts.show", "post", &post)
+	return web.RedirectRoute("posts.show", &post)
 }
 ```
 
-Никогда не валидируйте входные данные запроса прямо в структуру модели. Иначе клиент сможет заполнить столбцы с чувствительными данными, например `votes` или `is_admin`.
+Никогда не валидируйте входные данные запроса прямо в структуру модели. Иначе клиент сможет заполнить защищённые столбцы, например `votes` или `is_admin`.
 
 <a name="creating-many-models"></a>
 ### Создание нескольких моделей
@@ -850,6 +886,8 @@ if err := model.CreateMany(r, posts); err != nil {
 ```go
 // models/tag.go
 type Tag struct {
+	model.Model
+
 	ID        int64     `json:"id"`
 	Slug      string    `json:"slug"`
 	Name      string    `json:"name"`
@@ -910,7 +948,7 @@ func ImportProducts(ctx context.Context) error {
 }
 ```
 
-Для столбцов, определяющих строку, нужен уникальный индекс. При конфликте `Upsert` обновляет перечисленные столбцы и `updated_at`. Если столбцы для обновления не указаны, метод обновляет все столбцы, которые не определяют строку, кроме `id` и `created_at`. Как и `InsertMany`, `Upsert` не заполняет сгенерированные ID, не вызывает hook и не отправляет события.
+Для столбцов, определяющих строку, нужен уникальный индекс. При конфликте `Upsert` обновляет перечисленные столбцы и `updated_at`. Если столбцы для обновления не указаны, функция обновляет все столбцы, которые не определяют строку, кроме `id` и `created_at`. Как и `InsertMany`, `Upsert` не заполняет сгенерированные ID, не вызывает hook и не отправляет события.
 
 <a name="replicating-models"></a>
 ### Копирование моделей
@@ -946,7 +984,7 @@ import (
 )
 
 func Update(r *web.Request) *web.Response {
-	post, err := model.FromRoute[models.Post](r, "post")
+	post, err := model.FromRoute[models.Post](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -960,7 +998,7 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return web.RedirectRoute("posts.show", "post", &post)
+	return web.RedirectRoute("posts.show", &post)
 }
 ```
 
@@ -1031,7 +1069,7 @@ post.PublishedAt = &published
 err := model.Save(r, &post)
 ```
 
-Метод `Save` обновляет только существующие строки и возвращает ошибку, если ID модели равен нулю. Для новых записей используйте `model.Create`.
+Функция `Save` обновляет только существующие строки и возвращает ошибку, если ID модели равен нулю. Для новых записей используйте `model.Create`.
 
 <a name="incrementing-a-column"></a>
 ### Увеличение и уменьшение значения столбца
@@ -1096,7 +1134,7 @@ if err := model.Refresh(r, &post); err != nil {
 }
 ```
 
-Чтобы получить свежую копию из базы, сохранив текущую структуру и не загружая отношения, вызовите `model.Fresh`. Обе функции возвращают `*db.NotFoundError`, если строку удалили.
+Чтобы получить свежую копию из базы, не изменяя текущую структуру и не загружая отношения, вызовите `model.Fresh`. Обе функции возвращают `*db.NotFoundError`, если строку удалили.
 
 ```go
 stored, err := model.Fresh(r, &post)
@@ -1109,7 +1147,7 @@ stored, err := model.Fresh(r, &post)
 
 ```go
 func Destroy(r *web.Request) *web.Response {
-	post, err := model.FromRoute[models.Post](r, "post")
+	post, err := model.FromRoute[models.Post](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -1141,7 +1179,7 @@ deleted, err := model.Query[models.Post]().WhereNull("published_at").Delete(r)
 
 ```go
 func Vote(r *web.Request) *web.Response {
-	post, err := model.FromRoute[models.Post](r, "post")
+	post, err := model.FromRoute[models.Post](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -1169,11 +1207,13 @@ func Vote(r *web.Request) *web.Response {
 
 Когда вы возвращаете модель через `web.JSON` или передаёте её в props [Inertia](inertia.md), она сериализуется напрямую в JSON с помощью стандартных тегов `json`.
 
-Чтобы скрыть из JSON-ответов столбцы с чувствительными данными, например хешами паролей, remember token или внутренними заметками, пометьте соответствующие поля тегом `json:"-"`. При попытке сериализовать поле [`crypt.Encrypted`](encryption.md#encrypting-model-columns) без тега `json:"-"` возникнет ошибка. Это защищает от случайной передачи зашифрованных секретов в браузер.
+Чтобы скрыть из JSON-ответов столбцы с чувствительными данными, например с хешами паролей, token для запоминания входа или внутренними заметками, пометьте соответствующие поля тегом `json:"-"`. При попытке сериализовать поле [`crypt.Encrypted`](encryption.md#encrypting-model-columns) без тега `json:"-"` возникнет ошибка. Это защищает от случайной передачи зашифрованных секретов в браузер.
 
 ```go
 // models/user.go
 type User struct {
+	model.Model
+
 	ID            int64     `json:"id"`
 	Name          string    `json:"name"`
 	Email         string    `json:"email"`
@@ -1195,7 +1235,7 @@ type PublicProfile struct {
 }
 
 func Show(r *web.Request) *web.Response {
-	user, err := model.FromRoute[models.User](r, "user")
+	user, err := model.FromRoute[models.User](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -1220,11 +1260,14 @@ import (
 	"time"
 
 	"go.laravel.com/db"
+	"go.laravel.com/model"
 )
 
 var ErrLocked = errors.New("the article is locked")
 
 type Article struct {
+	model.Model
+
 	ID        int64     `json:"id"`
 	Title     string    `json:"title"`
 	Slug      string    `json:"slug"`
@@ -1375,7 +1418,7 @@ Hook и события срабатывают только при операци
 func TestUsersCanDeleteTheirPosts(t *testing.T) {
 	client := tests.New(t)
 	user := client.Create(factories.User)
-	post := client.Create(factories.Post.For("user", user))
+	post := client.Create(factories.Post.For(user))
 
 	client.ActingAs(&user).Delete(fmt.Sprintf("/posts/%d", post.ID)).AssertRedirect("/posts")
 

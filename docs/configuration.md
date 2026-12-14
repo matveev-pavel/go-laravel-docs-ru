@@ -123,7 +123,7 @@ func Options() laravel.Options {
 
 func configure(cfg *config.Config, env *config.Env) {
 	cfg.Database.Connections = map[string]config.Connection{
-		"reporting": {URL: env.String("REPORTING_DATABASE_URL", "")},
+		"reporting": {URL: env.String("REPORTING_DATABASE_URL")},
 	}
 }
 ```
@@ -135,16 +135,28 @@ Laravel вызывает `configure` и в тестах, передавая ей
 <a name="reading-environment-variables"></a>
 ### Чтение переменных окружения
 
-Функция `configure` читает переменные через аргумент `env`. Методы `String`, `Int` и `Bool` возвращают переданное вами значение по умолчанию, если переменная не задана или пуста (`REPORTING_DATABASE_URL=`). Метод `List` разбивает значение по запятым и возвращает slice строк.
+Функция `configure` читает переменные через аргумент `env`. Если переменная не задана или пуста (`SESSION_DOMAIN=`), `String` возвращает `""`, `Int` возвращает `0`, а `Bool` возвращает `false`.
 
 ```go
+domain := env.String("SESSION_DOMAIN")
+retries := env.Int("IMPORT_RETRIES")
+debug := env.Bool("APP_DEBUG")
+```
+
+Другое значение по умолчанию можно передать вторым аргументом.
+
+```go
+name := env.String("APP_NAME", "Laravel")
 lifetime := env.Int("SESSION_LIFETIME", 120)
-domain := env.String("SESSION_DOMAIN", "")
+secure := env.Bool("SESSION_SECURE_COOKIE", true)
+```
+
+Если без переменной приложение не может запуститься, используйте `Require`. Когда переменная не задана, Laravel сообщит об этом при запуске вместе с остальными ошибками в переменных окружения. Метод `List` разбивает значение по запятым и возвращает slice строк.
+
+```go
 key := env.Require("STRIPE_KEY")
 roles := env.List("ADMIN_ROLES") // ADMIN_ROLES=admin,editor gives ["admin", "editor"]
 ```
-
-Если без переменной приложение не может запуститься, используйте `Require`. Когда переменная не задана, Laravel сообщит об этом при запуске вместе с остальными ошибками в переменных окружения.
 
 Если у настройки свой тип, например длительность, передайте в `env.Value` функцию, которая разбирает текстовое значение переменной.
 
@@ -227,7 +239,7 @@ type Stripe struct {
 func New(env *config.Env, app *laravel.App) Services {
 	return Services{
 		Stripe: Stripe{
-			Key:     env.String("STRIPE_KEY", ""),
+			Key:     env.String("STRIPE_KEY"),
 			Timeout: time.Duration(env.Int("STRIPE_TIMEOUT", 10)) * time.Second,
 		},
 	}
@@ -278,7 +290,7 @@ key := services.From(ctx).Stripe.Key
 ```
 
 > [!NOTE]
-> Для секрета вроде `STRIPE_KEY` задайте пустое значение по умолчанию. Если значение пустое, код, который использует секрет, должен вернуть ошибку с именем переменной. Отсутствие секрета не должно приводить к ошибке в `services.New`. Laravel создаёт сервисы приложения для каждой команды, поэтому в только что клонированном репозитории без файла `.env` команда `key:generate` завершилась бы ошибкой ещё до того, как смогла бы создать этот файл.
+> Читайте секреты вроде `STRIPE_KEY` через `env.String("STRIPE_KEY")`. Если значение пустое, код, который использует секрет, должен вернуть ошибку с именем переменной. Laravel создаёт сервисы приложения для каждой команды, поэтому ошибка в `services.New` помешает запустить `key:generate` в только что клонированном репозитории без файла `.env`.
 
 <a name="debug-mode"></a>
 ## Режим отладки

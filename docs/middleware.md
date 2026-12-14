@@ -108,6 +108,22 @@ func (Timing) Handle(r *web.Request, next web.Next) *web.Response {
 
 Функция `next` всегда возвращает ответ, даже если обработчик завершился ошибкой. К этому моменту Laravel уже превратил ошибку обработчика в страницу ошибки. Поэтому middleware увидит в `res.Status` код состояния, например `404` или `500`, а заголовки, которые он добавит, попадут и в ответы со страницами ошибок.
 
+Чтобы заменить тело ответа в middleware и сохранить код состояния и такие заголовки, как `Retry-After` и `Set-Cookie`, вызовите `WithBody`. Этот метод удаляет заголовки прежнего тела (например, `Content-Length`, `Content-Type` и `ETag`) и устанавливает заголовки нового тела:
+
+```go
+func wrapNotFound(r *web.Request, next web.Next) *web.Response {
+	res := next(r)
+	if res.Status != http.StatusNotFound {
+		return res
+	}
+
+	return res.WithBody(web.JSON(map[string]any{"error": "Not found"})).
+		WithHeader("Content-Type", "application/problem+json")
+}
+```
+
+Чтобы в middleware проверить ответы обработчика ошибок Laravel или изменить их формат, вызовите `res.Cause()`. Подробнее о настройке ответов с ошибками см. в [руководстве по обработке ошибок](errors.md#formatting-json-error-responses).
+
 Чтобы выполнить действие после отправки ответа, например удалить временный файл, зарегистрируйте функцию через `r.OnFinish`. Подробнее см. раздел о [выполнении работы после отправки ответа](context.md#running-work-after-the-response) в руководстве по контексту.
 
 <a name="registering-middleware"></a>

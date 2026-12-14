@@ -956,6 +956,26 @@ func Show(r *web.Request) *web.Response {
 
 В `RunInfo` входят статус run (`Status`), его шаги (`Steps`) с числом попыток и временем выполнения, результат в формате JSON (`Output`), ошибка (`Error`) и атрибуты (`Attributes`). Метод `WaitingFor` возвращает token, которые ждёт run. Поле `StepInfo.TimedOut` позволяет определить, закончилось ли ожидание по тайм-ауту или после возобновления.
 
+Функция `workflow.Runs` позволяет получить все недавние run, начиная с самых новых. По умолчанию Laravel возвращает до 50 результатов. Задайте `Limit`, чтобы получить больше или меньше run. Например, этот обработчик возвращает для одного tenant десять последних run оформления заказа, завершившихся ошибкой:
+
+```go
+func FailedCheckouts(r *web.Request) *web.Response {
+	runs, err := workflow.Runs(r, workflow.Filter{
+		Workflow:   "orders.checkout",
+		Status:     workflow.Failed,
+		Attributes: map[string]string{"tenant": "acme"},
+		Limit:      10,
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(runs)
+}
+```
+
+Каждая запись `workflow.RunSummary` содержит ID run, имя workflow, статус, атрибуты и метки времени. Чтобы получить подробности, передайте этот ID в `workflow.Find`.
+
 Чтобы остановить run, вызовите `workflow.Cancel`. Эту же функцию вызывает команда `workflow:cancel`. Текущий шаг успеет завершиться, после него новые шаги не начнутся. Laravel отправляет событие `workflow.RunCancelled` с указанной вами причиной. Она также видна в `workflow:show` и `RunInfo.Error`:
 
 ```go
@@ -963,6 +983,24 @@ cancelled, err := workflow.Cancel(ctx, id, "the customer closed their account")
 ```
 
 Функция `Cancel` возвращает `false`, если run не существует или уже завершился.
+
+Если run завершился ошибкой во время сбоя сервиса, его можно повторить, когда сервис снова заработает. Функция `workflow.Retry` возвращает run в queue, использует результаты уже завершённых шагов и сбрасывает счётчик попыток для шагов, завершившихся ошибкой:
+
+```go
+func Retry(r *web.Request) *web.Response {
+	retried, err := workflow.Retry(r, workflow.RunID(r.PathValue("run")))
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !retried {
+		return web.Abort(http.StatusConflict)
+	}
+
+	return web.NoContent()
+}
+```
+
+Функция `Retry` возвращает `false`, если run не существует, не завершился ошибкой или Laravel уже удалил его данные.
 
 ID run можно хранить в модели, чтобы позже найти или отменить его. Например, так можно хранить ID run онбординга каждого пользователя. В миграции добавьте столбец `onboarding_run_id`, допускающий NULL, с типом `uuid` или строковым типом длиной 36 символов. Затем добавьте в модель поле типа `*workflow.RunID`:
 

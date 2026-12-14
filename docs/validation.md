@@ -14,6 +14,7 @@
 - [Авторизация и правила на основе запроса](#request-hooks)
     - [Авторизация запроса](#authorizing-the-request)
     - [Добавление правил на основе запроса](#adding-rules-from-the-request)
+- [Валидация при заполнении формы с помощью Precognition](#precognition)
 - [Валидация в обработчике](#validating-in-a-handler)
     - [Добавление правил в обработчике](#adding-rules-in-the-handler)
     - [Добавление ошибок после валидации](#adding-errors-after-validation)
@@ -124,7 +125,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return web.RedirectRoute("posts.show", "post", post.ID)
+	return web.RedirectRoute("posts.show", &post)
 }
 ```
 
@@ -498,7 +499,7 @@ func Update(r *web.Request) *web.Response {
 
 ```go
 func (RenameTeam) Authorize(r *web.Request) error {
-	team, err := model.FromRoute[models.Team](r, "team")
+	team, err := model.FromRoute[models.Team](r)
 	if err != nil {
 		return err
 	}
@@ -527,7 +528,7 @@ func (StoreComment) Authorize(r *web.Request) error {
 
 ```go
 func (UpdatePost) Authorize(r *web.Request) error {
-	post, err := model.FromRoute[models.Post](r, "post")
+	post, err := model.FromRoute[models.Post](r)
 	if err != nil {
 		return err
 	}
@@ -560,7 +561,7 @@ type StoreOrder struct {
 }
 
 func (f *StoreOrder) Rules(r *web.Request) (validation.Rules, error) {
-	product, err := model.FromRoute[models.Product](r, "product")
+	product, err := model.FromRoute[models.Product](r)
 	if err != nil {
 		return validation.Rules{}, err
 	}
@@ -591,6 +592,164 @@ func (f *StoreMonitor) Rules() validation.Rules {
 		),
 	)
 }
+```
+
+<a name="precognition"></a>
+## Валидация при заполнении формы с помощью Precognition
+
+Если ваше приложение использует [Inertia](inertia.md), Laravel Precognition позволяет валидировать поля по мере заполнения формы. Например, пока пользователь пишет пост, можно проверить заголовок по правилам `StorePost`. Если заголовок уже занят, пользователь узнает об этом ещё до того, как допишет текст. Сохранять пост для такой проверки не нужно.
+
+<a name="enabling-precognition-on-a-route"></a>
+#### Включение Precognition для маршрута
+
+В файле `routes/web.go` вызовите `Precognitive` для маршрута, который обрабатывает форму:
+
+```go
+route.Post("/posts", posts.Store).Precognitive()
+```
+
+Можно также вызвать `Precognitive` для [группы маршрутов](routing.md#route-groups), чтобы включить валидацию при заполнении формы для всех маршрутов группы:
+
+```go
+route.Precognitive().Group(func(route *routing.Router) {
+	route.Post("/posts", posts.Store)
+	route.Patch("/posts/{post}", posts.Update)
+})
+```
+
+Когда фронтенд отправляет запрос на валидацию при заполнении формы (с заголовком `Precognition: true`), Laravel находит подходящий маршрут, запускает его middleware и вызывает обработчик, как при обычной отправке формы. В обработчике `r.Validate` выполняет проверки авторизации и применяет правила валидации к полям, которые нужно проверить.
+
+Даже если поля прошли проверку при заполнении формы, `r.Validate` возвращает сигнальную ошибку. Так обработчик останавливается до записи в базу данных. Если передать полученную ошибку в `web.Fail(err)`, Laravel вернёт пустой ответ `204 No Content` при успешной проверке или JSON-ответ с кодом `422` и сообщениями об ошибках при неудачной. Inertia сможет показать эти сообщения рядом с полями формы:
+
+```go
+form, err := r.Validate[StorePost]()
+if err != nil {
+	return web.Fail(err)
+}
+
+// Store the post using form.Title and form.Body...
+```
+
+> [!WARNING]
+> При каждой такой проверке выполняется весь код до вызова `r.Validate` или `r.ValidateInto`. Записывайте данные в базу и выполняйте другие действия с побочными эффектами только после проверки ошибки. Вызывайте `Precognitive` для [группы маршрутов](routing.md#route-groups), только если так устроены все её обработчики.
+
+<a name="validating-form-fields"></a>
+#### Валидация полей формы
+
+В helper [`useForm`](https://laravel.com/inertia/docs/forms) из Inertia уже встроена поддержка Precognition, поэтому для валидации при заполнении формы отдельный пакет JavaScript не нужен. Передайте в `useForm` HTTP-метод и URL endpoint. Чтобы проверить поле по правилам бэкенда, вызовите `form.validate` с именем этого поля. Например, можно проверить заголовок поста, как только пользователь выйдет из поля по Tab:
+
+```tsx
+import { useForm } from "@inertiajs/react";
+
+export default function PostTitle() {
+	const form = useForm("post", "/posts", { title: "", body: "" });
+
+	return (
+		<label>
+			Title
+			<input
+				value={form.data.title}
+				onChange={event => form.setData("title", event.target.value)}
+				onBlur={() => form.validate("title")}
+			/>
+			{form.errors.title && <span>{form.errors.title}</span>}
+		</label>
+	);
+}
+```
+
+При вызове `form.validate("title")` Inertia отправляет текущие значения полей формы на `/posts` с заголовком `Precognition-Validate-Only: title`. Данные остальных полей нужны, чтобы по-прежнему работали правила, которые от них зависят, например подтверждение пароля и условные правила. При этом заголовок указывает Laravel возвращать ошибки только для запрошенного поля. Можно передавать и пути к вложенным полям, например `items.*.sku`. Когда пользователь отправит форму, Laravel, как обычно, проверит все поля. Убедитесь, что маршрут использует метод `POST`, `PUT` или `PATCH`, поскольку в запросах `GET` и `DELETE` данные передаются в строке запроса, а не в теле запроса.
+
+Laravel вызывает [метод `Rules`](#adding-rules-from-the-request) при такой проверке, даже если пользователь пока заполнил только одно поле. Если он оставил другое поле пустым или ещё не закончил его заполнять, в методе `Rules` соответствующее поле структуры может содержать нулевое значение, например `0` для пустого целочисленного поля.
+
+<a name="handling-file-uploads"></a>
+#### Обработка загрузки файлов
+
+По умолчанию Inertia исключает поля загрузки файлов из запросов на валидацию при заполнении формы. Так большие файлы не отправляются каждый раз, когда пользователь переходит между полями клавишей Tab. Если форма требует загрузить файл, например обложку поста, используйте `r.IsPrecognitive()` в [методе `Rules`](#adding-rules-from-the-request), чтобы файл был обязателен только при отправке формы:
+
+```go
+package posts
+
+import (
+	"go.laravel.com/validation"
+	"go.laravel.com/validation/rule"
+	"go.laravel.com/web"
+)
+
+type StorePost struct {
+	Title string      `json:"title"`
+	Cover *web.Upload `json:"cover"`
+}
+
+func (f *StorePost) Rules(r *web.Request) (validation.Rules, error) {
+	return validation.For(f,
+		rule.Field(&f.Title, rule.Required, rule.Max(255)),
+		rule.Field(&f.Cover,
+			rule.When(!r.IsPrecognitive(), rule.Required),
+			rule.Image,
+			rule.Max(2048),
+		),
+	), nil
+}
+```
+
+Если нужно валидировать загружаемые файлы ещё при заполнении формы, например проверить тип или размер изображения до отправки, вызовите `validateFiles` у формы Inertia:
+
+```tsx
+const form = useForm("post", "/posts", {
+	title: "",
+	cover: null as File | null,
+});
+
+form.validateFiles();
+```
+
+<a name="managing-middleware-side-effects"></a>
+#### Управление побочными эффектами middleware
+
+Precognition выполняет middleware маршрута до остановки обработчика. Проверьте, нет ли в этих middleware действий, которые не должны выполняться при валидации во время заполнения формы, например записи активности пользователя или увеличения счётчика аналитики. Чтобы пропустить такие действия, вызовите `r.IsPrecognitive()` в middleware маршрута:
+
+```go
+package activity
+
+import "go.laravel.com/web"
+
+type RecordActivity struct{}
+
+func (RecordActivity) Handle(r *web.Request, next web.Next) *web.Response {
+	if !r.IsPrecognitive() {
+		// Record the user's activity...
+	}
+
+	return next(r)
+}
+```
+
+Глобальный middleware выполняется до того, как Laravel определит маршрут, поэтому по `r.IsPrecognitive()` на этом этапе ещё нельзя узнать, включён ли Precognition для маршрута. В глобальном middleware вызовите `r.IsAttemptingPrecognition()`, чтобы узнать, отправил ли клиент заголовок `Precognition: true`. Сам по себе этот заголовок не гарантирует, что Precognition включён для маршрута, который в итоге выберет Laravel.
+
+<a name="testing-precognition"></a>
+#### Тестирование Precognition
+
+Чтобы проверить валидацию при заполнении формы в [HTTP-тестах](testing.md), вызовите `WithPrecognition` у тестового клиента. Вызов `WithPrecognition` добавляет заголовки `Precognition: true` и `Accept: application/json`, которые Inertia отправляет из браузера.
+
+Чтобы убедиться, что одно поле проходит валидацию, пока остальные поля формы ещё пусты, добавьте заголовок `Precognition-Validate-Only` и вызовите `AssertSuccessfulPrecognition()`. Этот assertion проверяет, что Laravel вернул ответ `204 No Content` с заголовками `Precognition: true` и `Precognition-Success: true`. Такой ответ означает, что поле прошло валидацию и остальной код обработчика не выполнился:
+
+```go
+client.WithPrecognition().
+	WithHeader("Precognition-Validate-Only", "title").
+	PostJSON("/posts", map[string]string{"title": "A day in Kyoto", "body": ""}).
+	AssertSuccessfulPrecognition()
+```
+
+Если проверяемое поле не проходит валидацию, Laravel возвращает ответ с кодом `422`. В него попадают только ошибки по полям, выбранным для проверки, а ошибки нетронутых полей в ответ не включаются:
+
+```go
+client.WithPrecognition().
+	WithHeader("Precognition-Validate-Only", "title").
+	PostJSON("/posts", map[string]string{"title": "", "body": ""}).
+	AssertStatus(422).
+	AssertInvalid("title").
+	AssertValid("body")
 ```
 
 <a name="validating-in-a-handler"></a>
@@ -642,7 +801,7 @@ import (
 )
 
 func Rename(r *web.Request) *web.Response {
-	team, err := model.FromRoute[models.Team](r, "team")
+	team, err := model.FromRoute[models.Team](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -667,7 +826,7 @@ func Rename(r *web.Request) *web.Response {
 }
 ```
 
-Если вам удобнее использовать именованную структуру формы с собственными методами `Rules` и `Authorize`, добавьте в неё неэкспортируемое поле, запишите в него загруженное значение и вызовите `r.ValidateInto(&form)` без дополнительных аргументов. При заполнении структуры входными данными неэкспортируемые поля не меняются, поэтому `Authorize` и `Rules` прочитают заданное вами значение. (`ValidateInInto` принимает имя [именованного набора ошибок](#pages-with-several-forms) перед указателем, а в `r.QueryInto` можно так же передавать аргументы `rule.Field` прямо в вызове.)
+Если вам удобнее использовать именованную структуру формы с собственными методами `Rules` и `Authorize`, добавьте в неё неэкспортируемое поле, запишите в него загруженное значение и вызовите `r.ValidateInto(&form)` без дополнительных аргументов. При заполнении структуры входными данными неэкспортируемые поля не меняются, поэтому `Authorize` и `Rules` прочитают заданное вами значение. (`ValidateIntoBag` принимает имя [именованного набора ошибок](#pages-with-several-forms) перед указателем, а в `r.QueryInto` можно так же передавать аргументы `rule.Field` прямо в вызове.)
 
 Если валидация не проходит, Laravel перенаправляет браузер обратно к форме с ошибками и введёнными данными, а клиенту API возвращает JSON-ответ с кодом `422` и списком ошибок.
 

@@ -231,7 +231,7 @@ func DeletePost(post *models.Post) auth.Ability[models.User] {
 			return auth.Deny("You do not own this post.")
 		}
 
-		commented, err := model.Query[models.Comment]().Where("post_id", "=", post.ID).Exists(ctx)
+		commented, err := model.Query[models.Comment]().WhereEq("post_id", post.ID).Exists(ctx)
 		if err != nil {
 			return err
 		}
@@ -245,7 +245,7 @@ func DeletePost(post *models.Post) auth.Ability[models.User] {
 }
 ```
 
-Проверяйте это право через `auth.Authorize(r, policies.DeletePost(&post))` так же, как и права из любой другой policy. Если при проверке возникнет другая ошибка, например сбой запроса к базе данных, Laravel ответит серверной ошибкой с кодом `500` вместо отказа в доступе.
+Проверяйте это право через `auth.Authorize(r, policies.DeletePost(&post))` так же, как и права из любой другой policy. Если проверка вернёт не отказ, а другую ошибку, например сбой запроса к базе данных, Laravel ответит серверной ошибкой с кодом `500` вместо отказа в доступе.
 
 <a name="checking-abilities"></a>
 ## Проверка прав
@@ -268,7 +268,7 @@ import (
 )
 
 func Edit(r *web.Request) *web.Response {
-	post, err := model.FromRoute[models.Post](r, "post")
+	post, err := model.FromRoute[models.Post](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -281,7 +281,7 @@ func Edit(r *web.Request) *web.Response {
 }
 
 func Show(r *web.Request) *web.Response {
-	post, err := model.FromRoute[models.Post](r, "post")
+	post, err := model.FromRoute[models.Post](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -356,7 +356,7 @@ type UpdatePost struct {
 }
 
 func (UpdatePost) Authorize(r *web.Request) error {
-	post, err := model.FromRoute[models.Post](r, "post")
+	post, err := model.FromRoute[models.Post](r)
 	if err != nil {
 		return err
 	}
@@ -399,7 +399,7 @@ func CreateProject() auth.Ability[models.Team] {
 
 ```go
 func Store(r *web.Request) *web.Response {
-	team, err := model.FromRoute[models.Team](r, "team")
+	team, err := model.FromRoute[models.Team](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -445,45 +445,31 @@ func Publish(ctx context.Context, author *models.User, post *models.Post) error 
 <a name="sharing-abilities-with-inertia"></a>
 ### С Inertia
 
-Если вы используете [Inertia](inertia.md), проверьте права в обработчике и передайте результаты в props:
+Чтобы показывать пользователю только кнопки разрешённых ему действий, передайте метод `Allowed` каждой функции проверки через [ленивые props Inertia](inertia.md#lazy-deferred-and-other-props). Inertia вызывает метод, только когда страница запрашивает соответствующее значение. Если при частичной перезагрузке запрашивается только `post`, обе проверки пропускаются:
 
 ```go
 func Show(r *web.Request) *web.Response {
-	post, err := model.FromRoute[models.Post](r, "post")
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	canUpdate, err := auth.Can(r, policies.UpdatePost(&post))
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	canDelete, err := auth.Can(r, policies.DeletePost(&post))
+	post, err := model.FromRoute[models.Post](r)
 	if err != nil {
 		return web.Fail(err)
 	}
 
 	return inertia.Render("Posts/Show", inertia.Props{
-		"post": post,
-		"can":  map[string]bool{"update": canUpdate, "delete": canDelete},
+		"post":       post,
+		"can.update": policies.UpdatePost(&post).Allowed,
+		"can.delete": policies.DeletePost(&post).Allowed,
 	})
 }
 ```
 
-Если результат проверки нужен каждой странице, например чтобы знать, может ли пользователь создавать посты, верните его из функции [`share`](inertia.md#shared-data) в middleware Inertia в файле `bootstrap/app.go`. Ключ с точками добавляет данные в общий объект `auth` рядом с `auth.user`:
+Если проверка прав нужна каждой странице, например чтобы знать, может ли пользователь создавать посты, верните её из функции [`share`](inertia.md#shared-data) в middleware Inertia в файле `bootstrap/app.go`. Ключ с точками добавляет данные в общий объект `auth` рядом с `auth.user`:
 
 ```go
 func share(r *web.Request) (inertia.Props, error) {
-	canCreatePosts, err := auth.Can(r, policies.CreatePost())
-	if err != nil {
-		return nil, err
-	}
-
 	return inertia.Props{
 		"name":                         config.From(r).App.Name,
 		"auth.user":                    models.CurrentUser(r),
-		"auth.permissions.post.create": canCreatePosts,
+		"auth.permissions.post.create": policies.CreatePost().Allowed,
 	}, nil
 }
 ```

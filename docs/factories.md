@@ -32,8 +32,10 @@
 
 ```go
 user := client.Create(factories.User)
-posts := client.CreateMany(3, factories.Post.For("user", user))
+posts := client.CreateMany(3, factories.Post.For(user))
 ```
+
+`For(user)` связывает все три поста с одним пользователем. Если пользователь связан с постом и как автор, и как редактор, укажите имя нужного отношения, как в `factories.Post.For(user, "author")`.
 
 В новых приложениях фабрика модели `User` уже есть в файле `database/factories/user.go`:
 
@@ -80,7 +82,7 @@ func Unverified(_ *factory.Faker, user *models.User) {
 <a name="parents-in-a-factory"></a>
 ### Родительские модели в фабрике
 
-Пост принадлежит пользователю, поэтому фабрике нужен пользователь для каждого создаваемого поста. Ниже показана фабрика для такой же модели `Post`, как в [руководстве по отношениям между моделями](model-relationships.md#belongs-to). У этой модели есть столбец `UserID`, столбец `PublishedAt`, допускающий NULL, и поле `User` с тегом `model:"belongs_to"`. Вызов `For("user", User)` в конце определения фабрики создаёт отдельного пользователя для каждого поста:
+Пост принадлежит пользователю, поэтому фабрике нужен пользователь для каждого создаваемого поста. Ниже показана фабрика для такой же модели `Post`, как в [руководстве по отношениям между моделями](model-relationships.md#belongs-to). У этой модели есть столбец `UserID`, столбец `PublishedAt`, допускающий NULL, и поле `User` с тегом `model:"belongs_to"`. Вызов `For(User)` в конце определения фабрики создаёт отдельного пользователя для каждого поста:
 
 ```go
 // database/factories/post.go
@@ -95,17 +97,17 @@ import (
 // Post makes a draft post, with a user of its own.
 var Post = factory.New(func(fake *factory.Faker) models.Post {
 	return models.Post{Title: fake.Sentence()}
-}).For("user", User)
+}).For(User)
 ```
 
 Перед вставкой каждого поста фабрика создаёт пользователя через фабрику `User` в той же транзакции, задаёт у поста `user_id` и записывает пользователя в поле `User` поста. Если пользователь уже задан последующим вызовом [`For`](#belongs-to), вызовом [`Has`](#has-one-and-has-many) или состоянием, которое задаёт `UserID`, Laravel вообще не запускает фабрику `User`.
 
-Для отношений [`morph_to`](model-relationships.md#polymorphic-relationships) тоже можно передать фабрику. Например, фабрика комментария может заканчиваться вызовом `For("commentable", Post)`, а тест может вызвать `For("commentable", video)`, чтобы связать комментарий с видео вместо поста.
+Для отношений [`morph_to`](model-relationships.md#polymorphic-relationships) тоже можно передать фабрику. Например, фабрика комментария может заканчиваться вызовом `For(Post)`, а тест может вызвать `For(video)`, чтобы связать комментарий с видео вместо поста.
 
 <a name="factory-states"></a>
 ### Состояния фабрики
 
-Состояния фабрики позволяют один раз задать изменения значений по умолчанию, а затем применять их повторно, например, чтобы создать опубликованный пост или пользователя, который ещё не подтвердил адрес электронной почты. Опишите каждое состояние функцией, которая принимает генератор и указатель на модель и задаёт нужные значения столбцов:
+Состояния фабрики позволяют один раз задать изменения значений по умолчанию, а затем применять их повторно, например чтобы создать опубликованный пост или пользователя, который ещё не подтвердил адрес электронной почты. Опишите каждое состояние функцией, которая принимает генератор и указатель на модель и задаёт нужные значения столбцов:
 
 ```go
 // database/factories/post.go
@@ -137,7 +139,7 @@ func Titled(title string) func(*factory.Faker, *models.Post) {
 
 Передайте возвращённое состояние в `State` так же, как любое другое: `factories.Post.State(factories.Titled("Hello"))`.
 
-Каждый метод фабрики возвращает новую фабрику и оставляет исходную без изменений. Если нескольким тестам нужен один и тот же вариант, можно один раз вызвать `State` и сохранить новую фабрику в переменной:
+Методы фабрики возвращают новую фабрику и оставляют исходную без изменений. Если нескольким тестам нужен один и тот же вариант, можно один раз вызвать `State` и сохранить новую фабрику в переменной:
 
 ```go
 // database/factories/post.go
@@ -176,7 +178,7 @@ import (
 )
 
 func users(ctx context.Context) error {
-	_, err := factories.User.Has("posts", 3, factories.Post).CreateMany(ctx, 10)
+	_, err := factories.User.Has(3, factories.Post).CreateMany(ctx, 10)
 
 	return err
 }
@@ -202,7 +204,7 @@ taylor := client.Create(factories.User, func(u *models.User) {
 Переопределение значений можно сочетать с [`Has`](#has-one-and-has-many), чтобы заодно создать связанные модели:
 
 ```go
-user := client.Create(factories.User.Has("posts", 3, factories.Post), func(u *models.User) {
+user := client.Create(factories.User.Has(3, factories.Post), func(u *models.User) {
 	u.Name = "Taylor"
 })
 ```
@@ -236,33 +238,33 @@ users := client.CreateMany(10, factories.User.Sequence(func(_ *factory.Faker, us
 <a name="factory-relationships"></a>
 ## Отношения в фабриках
 
-Большинству тестов нужны связанные строки, например пользователь с несколькими постами или пост с тегами. Методы фабрики для работы с отношениями создают эти строки вместе с моделью. Как и `model.Load`, каждый из них принимает имя поля отношения в формате snake case (`"user"` для `User`, `"posts"` для `Posts`). Если у модели нет отношения с таким именем или у него неподходящий тип, метод вызывает панику с сообщением о том, что исправить. Ошибка обнаружится в первом же тесте, который использует фабрику.
+Большинству тестов нужны связанные строки, например пользователь с несколькими постами или пост с тегами. Методы `For`, `Has`, `HasOne` и `HasWith` определяют отношение по переданной модели или фабрике. Если подходят несколько отношений, Laravel вызывает панику и перечисляет их имена. Чтобы выбрать нужное отношение, передайте его имя в формате snake case последним аргументом.
 
 <a name="has-one-and-has-many"></a>
 ### Отношения «один к одному» и «один ко многим»
 
-Используйте `Has`, чтобы для каждой модели создать дочерние модели по отношению `has_one` или `has_many`. Передайте в `Has` имя отношения, количество дочерних моделей и их фабрику:
+Используйте `Has`, чтобы для каждой модели создать связанные дочерние модели. Передайте количество дочерних моделей и их фабрику. Например, `factories.User.Has(3, factories.Post, "posts")` создаёт три поста для каждого пользователя. Если только одно отношение с постами поддерживает запись, имя можно опустить:
 
 ```go
-user := client.Create(factories.User.Has("posts", 3, factories.Post.State(factories.Published)))
+user := client.Create(factories.User.Has(3, factories.Post.State(factories.Published)))
 
 fmt.Println(len(user.Posts)) // 3
 ```
 
-Laravel записывает ID новой родительской модели во внешний ключ каждой дочерней модели, поэтому вызов `For("user", User)` в фабрике поста не создаёт ещё одного пользователя. В возвращённых моделях уже заполнены поля отношений, которые создала фабрика. В `user.Posts` доступны три поста, а в поле `User` каждого поста — новый пользователь. Дополнительные запросы не нужны. У дочерних моделей, созданных по отношению `morph_one` или `morph_many`, также заполняются столбец типа и поле `morph_to`. Вызовы `Has` можно вкладывать друг в друга, чтобы создавать многоуровневые деревья:
+Laravel записывает ID новой родительской модели во внешний ключ каждой дочерней модели, поэтому вызов `For(User)` в фабрике поста не создаёт ещё одного пользователя. В возвращённых моделях уже заполнены поля отношений, которые создала фабрика. В `user.Posts` доступны три поста, а в поле `User` каждого поста — новый пользователь. Дополнительные запросы не нужны. У дочерних моделей, созданных по отношению `morph_one` или `morph_many`, также заполняются столбец типа и поле `morph_to`. Вызовы `Has` можно вкладывать друг в друга, чтобы создавать многоуровневые деревья:
 
 ```go
 users := client.CreateMany(5, factories.User.Has(
-	"posts", 3, factories.Post.Has("comments", 2, factories.Comment),
+	3, factories.Post.Has(2, factories.Comment),
 ))
 ```
 
 Этот код создаёт 5 пользователей, 15 постов и 30 комментариев в одной транзакции.
 
-Отношение [`has_one`](model-relationships.md#has-one-and-has-many) содержит одну модель, например в поле пользователя `Profile *Profile`. Для такого отношения используйте `HasOne`:
+Чтобы создать один профиль через отношение `has_one`, используйте `HasOne`. Можно указать имя отношения явно, как в `factories.User.HasOne(factories.Profile, "profile")`, или дать Laravel определить его автоматически:
 
 ```go
-user := client.Create(factories.User.HasOne("profile", factories.Profile))
+user := client.Create(factories.User.HasOne(factories.Profile))
 ```
 
 <a name="belongs-to"></a>
@@ -273,21 +275,21 @@ user := client.Create(factories.User.HasOne("profile", factories.Profile))
 ```go
 user := client.Create(factories.User)
 
-posts := client.CreateMany(3, factories.Post.For("user", user))
+posts := client.CreateMany(3, factories.Post.For(user))
 
-posts = client.CreateMany(3, factories.Post.For("user", factories.User.State(factories.Unverified)))
+posts = client.CreateMany(3, factories.Post.For(factories.User.State(factories.Unverified)))
 ```
 
-Первый вызов связывает все три поста с `user`. Второй создаёт для каждого поста пользователя с неподтверждённым адресом электронной почты. В обоих случаях вызов `For("user", User)` в фабрике `Post` не выполняется, потому что последующий `For` для того же отношения заменяет его. Если нескольким моделям нужна одна новая родительская модель, сначала создайте её, а затем передайте полученную модель, как в первом вызове.
+Первый вызов связывает все три поста с `user`. Второй создаёт для каждого поста пользователя с неподтверждённым адресом электронной почты. В обоих случаях вызов `For(User)` в фабрике `Post` не выполняется, потому что последующий `For` для того же отношения заменяет его. Если нескольким моделям нужна одна новая родительская модель, сначала создайте её, а затем передайте полученную модель, как в первом вызове.
 
-В `For` можно также указать отношение [`morph_to`](model-relationships.md#polymorphic-relationships) и передать модель или фабрику любой модели, которая реализует интерфейс отношения. `For` заполняет и столбец типа, и ключ:
+`For` также поддерживает отношение [`morph_to`](model-relationships.md#polymorphic-relationships): передайте модель или фабрику любой модели, которая реализует интерфейс отношения. `For` заполняет и столбец типа, и ключ:
 
 ```go
 video := client.Create(factories.Video)
 
-comments := client.CreateMany(3, factories.Comment.For("commentable", video))
+comments := client.CreateMany(3, factories.Comment.For(video))
 
-comments = client.CreateMany(3, factories.Comment.For("commentable", factories.Post))
+comments = client.CreateMany(3, factories.Comment.For(factories.Post))
 ```
 
 Первый вызов связывает все три комментария с `video`, а второй создаёт отдельный пост для каждого комментария. `For` вызывает панику, если передать модель с нулевым ID. Модель, которой ещё нет в базе, не может быть родительской. Сначала создайте модель или передайте её фабрику.
@@ -295,30 +297,36 @@ comments = client.CreateMany(3, factories.Comment.For("commentable", factories.P
 <a name="belongs-to-many"></a>
 ### Отношение «многие ко многим»
 
-Для отношения `belongs_to_many` метод `Has` создаёт связанные модели и для каждой добавляет строку в связующую таблицу. Чтобы связать уже существующие модели, передайте их или их ключи в `Attach`:
+Для отношения `belongs_to_many` метод `Has` создаёт связанные модели и для каждой добавляет строку в связующую таблицу. Чтобы связать уже существующие модели, передайте их в `Attach`:
 
 ```go
-post := client.Create(factories.Post.Has("tags", 3, factories.Tag))
+post := client.Create(factories.Post.Has(3, factories.Tag))
 
 tags := client.CreateMany(3, factories.Tag)
 
-posts := client.CreateMany(5, factories.Post.Attach("tags", tags[0], tags[1], tags[2]))
+posts := client.CreateMany(5, factories.Post.Attach(tags...))
 ```
 
-Второй вызов связывает одни и те же три тега с каждым из пяти постов, и каждый возвращённый пост уже содержит свои теги. Чтобы задать значения дополнительных столбцов связующей таблицы, например указать, закреплён ли тег за постом, используйте `HasWith`. Этот метод принимает функцию, которая возвращает значения строки связующей таблицы по индексу связанной модели. Индексация начинается с нуля. В примере первый тег закреплён, а второй нет:
+Второй вызов связывает одни и те же три тега с каждым из пяти постов, и каждый возвращённый пост уже содержит свои теги. Если вы передаёте ID или у поста есть несколько отношений с тегами, укажите имя нужного отношения, как в `factories.Post.AttachTo("tags", ids...)` или `factories.Post.AttachTo("tags", tags...)`.
+
+Чтобы задать значения дополнительных столбцов связующей таблицы, например указать, закреплён ли тег за постом, используйте `HasWith`. Этот метод принимает функцию, которая возвращает значения строки связующей таблицы по индексу связанной модели. Индексация начинается с нуля. В примере первый тег закреплён, а второй нет:
 
 ```go
-post := client.Create(factories.Post.HasWith("tags", 2, factories.Tag, func(i int) db.Values {
+pinned := func(i int) db.Values {
 	return db.Values{"pinned": i == 0}
-}))
+}
+
+post := client.Create(factories.Post.HasWith(2, factories.Tag, pinned))
 ```
 
-Чтобы задать значения столбцов связующей таблицы при привязке существующих тегов, передайте в `AttachWith` map, в которой каждому ключу тега соответствуют значения для его строки, как в [`model.AttachWith`](model-relationships.md#writing-join-row-columns):
+Если у поста несколько связующих таблиц для тегов, передайте имя отношения после callback, как в `factories.Post.HasWith(2, factories.Tag, pinned, "tags")`.
+
+Чтобы заполнить столбцы связующей таблицы для существующих тегов, передайте в `AttachWith` map, в которой каждому тегу соответствуют значения для его строки. Как и в [`model.AttachWith`](model-relationships.md#writing-join-row-columns), если ключами служат ID, передайте имя отношения последним аргументом:
 
 ```go
-posts := client.CreateMany(5, factories.Post.AttachWith("tags", map[int64]db.Values{
-	tags[0].ID: {"pinned": true},
-	tags[1].ID: {"pinned": false},
+posts := client.CreateMany(5, factories.Post.AttachWith(map[*models.Tag]db.Values{
+	&tags[0]: {"pinned": true},
+	&tags[1]: {"pinned": false},
 }))
 ```
 
@@ -327,7 +335,7 @@ posts := client.CreateMany(5, factories.Post.AttachWith("tags", map[int64]db.Val
 <a name="recycling-models"></a>
 ### Повторное использование моделей
 
-Если комментарий принадлежит и пользователю, и посту, а пост тоже принадлежит пользователю, фабрика комментария обычно создаёт двух разных пользователей. `Recycle` передаёт существующую модель во все вызовы `For` при создании, в том числе в фабриках родительских моделей, если соответствующий вызов `For` иначе создал бы модель того же типа:
+Если комментарий принадлежит и пользователю, и посту, а пост тоже принадлежит пользователю, фабрика комментария обычно создаёт двух разных пользователей. `Recycle` передаёт существующую модель во все вызовы `For` при создании, в том числе в фабриках родительских моделей, если без этого вызов `For` создал бы модель того же типа:
 
 ```go
 user := client.Create(factories.User)
@@ -335,7 +343,7 @@ user := client.Create(factories.User)
 comments := client.CreateMany(3, factories.Comment.Recycle(user))
 ```
 
-Теперь все комментарии и посты принадлежат `user`. `Recycle` действует и на фабрики, которые вы передаёте в `For`. Например, `factories.Comment.For("commentable", factories.PublishedPost).Recycle(user)` создаёт для каждого комментария опубликованный пост пользователя `user`. В `Recycle` также можно передать slice, например `users`, чтобы для каждой родительской модели случайно выбиралась одна из переданных моделей.
+Теперь все комментарии и посты принадлежат `user`. `Recycle` действует и на фабрики, которые вы передаёте в `For`. Например, `factories.Comment.For(factories.PublishedPost).Recycle(user)` создаёт для каждого комментария опубликованный пост пользователя `user`. В `Recycle` также можно передать slice, например `users`, чтобы для каждой родительской модели случайно выбиралась одна из переданных моделей.
 
 <a name="after-creating-callbacks"></a>
 ## Callback после создания модели
@@ -350,7 +358,7 @@ var Admin = User.AfterCreating(func(ctx context.Context, user *models.User) erro
 		return err
 	}
 
-	return model.Attach(ctx, user, "roles", role)
+	return model.Attach(ctx, user, role)
 })
 ```
 
@@ -446,7 +454,7 @@ import (
 func TestUsersCanDeleteTheirPosts(t *testing.T) {
 	client := tests.New(t)
 	user := client.Create(factories.User)
-	post := client.Create(factories.Post.For("user", user))
+	post := client.Create(factories.Post.For(user))
 
 	client.ActingAs(&user).Delete(fmt.Sprintf("/posts/%d", post.ID)).AssertRedirect("/posts")
 

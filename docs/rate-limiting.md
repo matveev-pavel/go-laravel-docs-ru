@@ -9,6 +9,7 @@
     - [Выбор лимита для каждого запроса](#choosing-a-limit-for-each-request)
     - [Ответы](#responses)
 - [Ограничение частоты в своём коде](#limiting-your-own-code)
+    - [Сброс счётчика попыток](#clearing-attempts)
     - [Выборочный учёт попыток](#counting-only-some-attempts)
     - [Вне запроса](#outside-a-request)
 - [Тестирование](#testing)
@@ -253,12 +254,12 @@ func Store(r *web.Request) *web.Response {
 _, err := rate.Attempt(r, fmt.Sprintf("messages:%d", user.ID), rate.PerMinute(5), rate.PerDay(100))
 ```
 
-<a name="counting-only-some-attempts"></a>
-### Выборочный учёт попыток
+<a name="clearing-attempts"></a>
+### Сброс счётчика попыток
 
-Иногда лимит должен учитывать только неудачные попытки. Например, в форме входа нужно ограничить число повторных попыток с неверным паролем, оставив успешные входы за пределами подсчёта. Вызовите `rate.Check`, чтобы проверить остаток квоты без учёта текущей попытки. Вызывайте `rate.Hit` только при неудаче, а при успешном входе сбрасывайте счётчик вызовом `rate.Clear`.
+Иногда после успешного действия нужно сбросить лимит для клиента. Например, [`auth.AttemptThrottled`](authentication.md#throttling-login-attempts) сбрасывает счётчик для сочетания логина и IP-адреса сразу после успешного входа.
 
-Этот обработчик входа допускает 5 неудачных попыток в минуту для каждой пары из адреса электронной почты и IP-адреса. Как только пользователь входит, обработчик сбрасывает счётчик:
+Чтобы задать своё сообщение для пользователей, достигших лимита, вызовите `rate.Attempt` перед `auth.Attempt`. Так одновременные запросы будут учитываться, пока Laravel проверяет пароли. После успешного входа вызовите `rate.Clear`:
 
 ```go
 package sessions
@@ -269,6 +270,7 @@ import (
 
 	"go.laravel.com/auth"
 	"go.laravel.com/rate"
+	"go.laravel.com/str"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -294,13 +296,13 @@ func Store(r *web.Request) *web.Response {
 
 	limit := rate.PerMinute(5)
 
-	key := "login:" + strings.ToLower(form.Email) + "|" + r.IP()
+	key := "login:" + strings.ToLower(str.ASCII(strings.TrimSpace(form.Email))) + "|" + r.IP()
 
-	if _, err := rate.Check(r, key, limit); err != nil {
+	if _, err := rate.Attempt(r, key, limit); err != nil {
 		if tooMany, ok := errors.AsType[*rate.TooManyAttemptsError](err); ok {
 			return web.Fail(tooMany.On(
 				"email",
-				"Too many login attempts. Please try again in :seconds seconds.",
+				"Please wait :seconds seconds before signing in again.",
 			))
 		}
 
@@ -308,12 +310,6 @@ func Store(r *web.Request) *web.Response {
 	}
 
 	if err := auth.Attempt(r, form.Email, form.Password, false); err != nil {
-		if _, failed := errors.AsType[*web.InputError](err); failed {
-			if hitErr := rate.Hit(r, key, limit); hitErr != nil {
-				return web.Fail(hitErr)
-			}
-		}
-
 		return web.Fail(err)
 	}
 
@@ -325,7 +321,76 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-Если показать страницу с кодом `429`, она заменит форму входа и пользователь потеряет введённые данные. Поэтому обработчик вызывает метод ошибки `On`, который превращает её в ошибку валидации поля `email`. Laravel возвращает пользователя к форме, сохранив введённые данные, и показывает сообщение, в котором вместо `:seconds` подставлено время ожидания, округлённое вверх до целых секунд.
+Если показать страницу с кодом `429`, она заменит форму входа, и пользователь потеряет введённые данные. Поэтому обработчик вызывает у ошибки метод `On`, который превращает её в ошибку валидации для поля `email`. Laravel возвращает пользователя к форме, сохранив введённые данные, и показывает сообщение, в котором вместо `:seconds` подставлено время ожидания, округлённое вверх до целых секунд.
+
+<a name="counting-only-some-attempts"></a>
+### Выборочный учёт попыток
+
+В других случаях нужно учитывать только неудачные попытки и сохранять их число даже после успешного запроса. Например, при применении купона верный код не должен ни расходовать лимит пользователя, ни сбрасывать счётчик неудачных попыток. Вызовите `rate.Check`, чтобы проверить остаток квоты без учёта текущей попытки. Вызывайте `rate.Hit` только при неудаче.
+
+Этот обработчик позволяет каждому пользователю ввести неверный код купона до 5 раз в час:
+
+```go
+package coupons
+
+import (
+	"errors"
+	"fmt"
+
+	"go.laravel.com/db"
+	"go.laravel.com/model"
+	"go.laravel.com/rate"
+	"go.laravel.com/validation"
+	"go.laravel.com/validation/rule"
+	"go.laravel.com/web"
+
+	"app/models"
+)
+
+type RedeemCoupon struct {
+	Code string `json:"code"`
+}
+
+func (f *RedeemCoupon) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Code, rule.Required, rule.Max(64)),
+	)
+}
+
+func Store(r *web.Request) *web.Response {
+	user := r.User[models.User]()
+
+	form, err := r.Validate[RedeemCoupon]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	limit := rate.PerHour(5)
+	key := fmt.Sprintf("coupon-failures:%d", user.ID)
+
+	if _, err := rate.Check(r, key, limit); err != nil {
+		return web.Fail(err)
+	}
+
+	coupon, err := model.Query[models.Coupon]().
+		WhereEq("code", form.Code).
+		First(r)
+	if _, missing := errors.AsType[*db.NotFoundError](err); missing {
+		if hitErr := rate.Hit(r, key, limit); hitErr != nil {
+			return web.Fail(hitErr)
+		}
+
+		return web.Invalid("code", "That coupon code is invalid.")
+	}
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	// Apply coupon...
+
+	return web.Back()
+}
+```
 
 <a name="outside-a-request"></a>
 ### Вне запроса

@@ -228,7 +228,7 @@ func Channels(channel *routing.Channels) {
 }
 
 func order(r *web.Request, user *models.User) (bool, error) {
-	order, err := model.FromRoute[models.Order](r, "order")
+	order, err := model.FromRoute[models.Order](r)
 	if err != nil {
 		return false, err
 	}
@@ -524,12 +524,12 @@ Payload должен сериализоваться в объект JSON. Фун
 <a name="delivery-and-transactions"></a>
 ## Queue и транзакции
 
-При отправке события через broadcasting Laravel подготавливает каналы и payload, затем ставит в queue job для публикации. Если Reverb временно недоступен, job автоматически повторяет попытку. Если Reverb отклоняет публикацию (например, из-за неверного `REVERB_APP_SECRET`), job сразу завершается ошибкой с сообщением от Reverb. Внутри [транзакции базы данных](database.md#transactions) отправка откладывается до commit самой внешней транзакции. При откате отправка отменяется, поэтому браузеры никогда не получат обновления для отменённых изменений.
+При отправке события через broadcasting Laravel подготавливает каналы и payload, затем ставит job в queue для публикации. Если Reverb временно недоступен, job автоматически повторяет попытку. Если Reverb отклоняет публикацию (например, из-за неверного `REVERB_APP_SECRET`), job сразу завершается ошибкой с сообщением от Reverb. Внутри [транзакции базы данных](database.md#transactions) отправка откладывается до commit самой внешней транзакции. При откате отправка отменяется, поэтому браузеры никогда не получат обновления для отменённых изменений.
 
 ```go
 err := db.Transaction(r, func(ctx context.Context) error {
 	_, err := db.Table("orders").
-		Where("id", "=", 42).
+		WhereEq("id", 42).
 		Update(ctx, db.Values{"status": "shipped"})
 	if err != nil {
 		return err
@@ -539,7 +539,7 @@ err := db.Transaction(r, func(ctx context.Context) error {
 })
 ```
 
-Чтобы публиковать событие без queue, добавьте ему метод `BroadcastNow`, который возвращает `true`. При отправке событие сразу публикуется, а любая ошибка Reverb возвращается напрямую. Внутри транзакции публикация всё равно ждёт commit. Если публикация после commit завершается ошибкой, изменения в базе сохраняются. Метод `db.Transaction` сообщает об ошибке как `*db.AfterCommitError`, а не возвращает её как есть.
+Чтобы публиковать событие без queue, добавьте ему метод `BroadcastNow`, который возвращает `true`. При отправке событие сразу публикуется, а любая ошибка Reverb возвращается напрямую. Внутри транзакции публикация всё равно ждёт commit. Если публикация после commit завершается ошибкой, изменения в базе сохраняются. Функция `db.Transaction` сообщает об ошибке как о `*db.AfterCommitError`, а не возвращает её.
 
 ```go
 func (OrderShipped) BroadcastNow() bool {

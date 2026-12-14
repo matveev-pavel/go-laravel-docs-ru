@@ -179,7 +179,7 @@ cfg.Queue.Connections["redis"] = redisQueue
 
 ```go
 func Ship(r *web.Request) *web.Response {
-	order, err := model.FromRoute[models.Order](r, "order")
+	order, err := model.FromRoute[models.Order](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -800,7 +800,7 @@ func (j SendNewsletter) Middleware() []queue.Middleware {
 
 ```go
 func Publish(r *web.Request) *web.Response {
-	podcast, err := model.FromRoute[models.Podcast](r, "podcast")
+	podcast, err := model.FromRoute[models.Podcast](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -1302,6 +1302,8 @@ laravel queue:flush --hours=48
 laravel queue:clear database --queue=emails
 ```
 
+Очистку нельзя отменить, поэтому в production команда `queue:clear` запрашивает подтверждение. Чтобы выполнить команду без подтверждения, передайте `--force`.
+
 > [!NOTE]
 > Если вы используете [управляемые queue Laravel Cloud](#laravel-cloud), job, окончательно завершившиеся ошибкой, хранятся в дашборде Laravel Cloud вместо таблицы `failed_jobs` в вашей базе данных. Из дашборда можно посмотреть подробности ошибок и payload, повторить job по одному или сразу несколько и удалить записи без запуска команд на вашем сервере.
 
@@ -1310,7 +1312,7 @@ laravel queue:clear database --queue=emails
 
 Worker отправляют [события](events.md) в ходе обработки job. Так можно записывать длительность выполнения или сообщать о job, завершившихся ошибкой, в свой сервис. У событий `queue.JobProcessed` и `queue.JobFailed` есть поле `Job` типа `queue.JobInfo` со сведениями о job: `ID`, `Name`, `Connection`, `Queue` и `Attempt` — номер попытки, начиная с 1.
 
-Событие `JobProcessed` отправляется после каждой попытки с полями `Duration` и `Outcome`. Исходом может быть `queue.Succeeded`, `queue.Released`, `queue.Deleted`, `queue.Debounced`, `queue.MissingModels`, `queue.Retrying` или `queue.Failed`. Если worker удалил job из-за того, что [строка модели была удалена](#models-in-jobs), исходом будет `queue.MissingModels`. Такие случаи можно подсчитывать или отправлять по ним уведомления, при этом job не требуется завершать ошибкой. Например, этот listener записывает в log предупреждение всякий раз, когда выполнение job занимает больше 30 секунд:
+Событие `JobProcessed` отправляется после каждой попытки с полями `Duration` и `Outcome`. Исходом может быть `queue.Succeeded`, `queue.Released`, `queue.Deleted`, `queue.Debounced`, `queue.MissingModels`, `queue.Retrying` или `queue.Failed`. При исходах `queue.Retrying` и `queue.Failed`, а также при возврате job в queue из-за ограничения частоты (исход `queue.Released`) поле `Err` содержит соответствующую ошибку. В остальных случаях значение `Err` равно `nil`. Если worker удалил job из-за того, что [строка модели была удалена](#models-in-jobs), исходом будет `queue.MissingModels`. Такие случаи можно подсчитывать или отправлять по ним уведомления, при этом job не требуется завершать ошибкой. Например, этот listener записывает в log предупреждение всякий раз, когда выполнение job занимает больше 30 секунд:
 
 ```go
 // listeners/warn_about_slow_jobs.go
@@ -1543,8 +1545,8 @@ func (j *Job) ack(ctx context.Context, body map[string]any) (ackResult, error) {
 Register: func(app *laravel.Registrar) error {
 	app.QueueConnection("cloudflare", queue.Connection{
 		Driver: cloudflare.New(
-			app.Env().String("CLOUDFLARE_ACCOUNT_ID", ""),
-			app.Env().String("CLOUDFLARE_API_TOKEN", ""),
+			app.Env().String("CLOUDFLARE_ACCOUNT_ID"),
+			app.Env().String("CLOUDFLARE_API_TOKEN"),
 		),
 		Queue: "emails-queue-id",
 	})

@@ -34,7 +34,7 @@ import (
 )
 
 func Show(r *web.Request) *web.Response {
-	post, err := model.FromRoute[models.Post](r, "post")
+	post, err := model.FromRoute[models.Post](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -187,7 +187,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 <a name="metadata-for-a-page"></a>
 ## Метаданные отдельной страницы
 
-Большинство метаданных зависит от текущего запроса. Например, у каждого поста свои заголовок и изображение. Вызовите `head.Merge` в обработчике или middleware до того, как будет сформирован ответ, и передайте в него `r`. Функция, которую вызывает обработчик, тоже может объединять метаданные, передав дальше полученный от него `ctx`. За один запрос можно вызвать `head.Merge` несколько раз. Значения из более поздних вызовов имеют приоритет над более ранними.
+Большинство метаданных зависит от текущего запроса. Например, у каждого поста свои заголовок и изображение. До того как будет сформирован ответ, вызовите в обработчике или middleware `head.Merge`, передав `r`. Функция, которую вызывает обработчик, тоже может объединять метаданные, передав дальше полученный от него `ctx`. За один запрос можно вызвать `head.Merge` несколько раз. Значения из более поздних вызовов имеют приоритет над более ранними.
 
 В следующем примере обработчик задаёт изображение поста для Open Graph по значениям из столбцов `image_url` и `image_alt` и скрывает неопубликованные черновики от поисковых систем.
 
@@ -203,7 +203,7 @@ import (
 )
 
 func Show(r *web.Request) *web.Response {
-	post, err := model.FromRoute[models.Post](r, "post")
+	post, err := model.FromRoute[models.Post](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -381,7 +381,7 @@ import (
 )
 
 func Show(r *web.Request) *web.Response {
-	product, err := model.FromRoute[models.Product](r, "product")
+	product, err := model.FromRoute[models.Product](r)
 	if err != nil {
 		return web.Fail(err)
 	}

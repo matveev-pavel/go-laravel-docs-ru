@@ -13,6 +13,7 @@
     - [Скачивание файлов](#downloading-files)
     - [URL файлов](#file-urls)
     - [Временные URL](#temporary-urls)
+    - [Пути к файлам](#file-paths)
     - [Метаданные файлов](#file-metadata)
 - [Сохранение файлов](#storing-files)
     - [Потоковая передача больших файлов](#streaming-large-files)
@@ -88,7 +89,7 @@ cfg.Filesystems.Disks["documents"] = config.LocalDisk{
 <a name="laravel-cloud-object-storage"></a>
 ### Laravel Cloud Object Storage
 
-При deploy в [Laravel Cloud](https://laravel.com/cloud) храните загруженные и сгенерированные файлы в bucket сервиса [Laravel Cloud Object Storage](https://laravel.com/cloud/docs/resources/object-storage). При каждом deploy сервер получает чистый диск, и у экземпляров приложения нет общего диска. Laravel Cloud Object Storage работает сразу, устанавливать AWS SDK не нужно.
+При deploy в [Laravel Cloud](https://laravel.com/cloud) храните загруженные и сгенерированные файлы в bucket сервиса [Laravel Cloud Object Storage](https://laravel.com/cloud/docs/resources/object-storage), а не на диске сервера: при каждом deploy сервер получает чистый диск, и у экземпляров приложения нет общего диска. Laravel Cloud Object Storage работает сразу, устанавливать AWS SDK не нужно.
 
 Когда вы подключаете bucket к окружению в дашборде Laravel Cloud, Laravel добавляет для него диск с выбранным вами именем. Этот диск заменяет встроенный диск с тем же именем, например `local` или `public`. Так приложение может использовать локальные диски при разработке и облачные bucket в production без изменений в коде. Если указать в дашборде, что этот bucket — диск окружения по умолчанию, функции пакета `storage` будут работать с ним.
 
@@ -99,11 +100,11 @@ cfg.Filesystems.Disks["documents"] = config.LocalDisk{
 ```go
 cfg.Filesystems.Disks["avatars"] = config.CloudDisk{
 	Bucket:   "avatars",
-	Endpoint: env.String("CLOUD_BUCKET_ENDPOINT", ""),
+	Endpoint: env.String("CLOUD_BUCKET_ENDPOINT"),
 	URL:      "https://avatars.laravel.cloud",
 	Credentials: config.AWSCredentials{
-		AccessKeyID:     env.String("CLOUD_BUCKET_KEY", ""),
-		SecretAccessKey: env.String("CLOUD_BUCKET_SECRET", ""),
+		AccessKeyID:     env.String("CLOUD_BUCKET_KEY"),
+		SecretAccessKey: env.String("CLOUD_BUCKET_SECRET"),
 	},
 }
 ```
@@ -142,8 +143,8 @@ cfg.Filesystems.Disks["documents"] = config.S3Disk{
 	PathStyle: true,
 	URL:       "https://documents.example.com",
 	Credentials: config.AWSCredentials{
-		AccessKeyID:     env.String("DOCS_AWS_ACCESS_KEY_ID", ""),
-		SecretAccessKey: env.String("DOCS_AWS_SECRET_ACCESS_KEY", ""),
+		AccessKeyID:     env.String("DOCS_AWS_ACCESS_KEY_ID"),
+		SecretAccessKey: env.String("DOCS_AWS_SECRET_ACCESS_KEY"),
 	},
 }
 ```
@@ -340,6 +341,17 @@ link, err := storage.TemporaryURL(r, "invoices/1.pdf", 5*time.Minute)
 
 Для локального диска Laravel подписывает URL ключом приложения и отдаёт файл по [пути монтирования](#the-public-disk) диска. В случае S3 и Laravel Cloud подписанный URL ведёт браузер напрямую к вашему bucket.
 
+Чтобы браузер предложил скачать файл вместо того, чтобы открыть его, передайте `storage.DownloadAs` в `TemporaryURL`. Также можно задать тип MIME файла с помощью `storage.ContentType`:
+
+```go
+link, err := storage.TemporaryURL(r, "invoices/1.pdf", 5*time.Minute,
+	storage.DownloadAs("Invoice.pdf"),
+	storage.ContentType("application/pdf"),
+)
+```
+
+Для предварительного просмотра прямо в браузере используйте `storage.InlineAs("Invoice.pdf")` вместо `storage.DownloadAs("Invoice.pdf")`.
+
 Браузер также может загружать файл прямо на диск. В случае S3 или Laravel Cloud большие файлы вроде видео тогда не проходят через приложение. `TemporaryUploadURL` возвращает подписанный URL, а также HTTP-метод запроса и заголовки, которые должен отправить браузер:
 
 ```go
@@ -354,6 +366,30 @@ return web.JSON(map[string]any{
 	"headers": upload.Header,
 })
 ```
+
+Чтобы браузер обязательно отправлял заголовок `Content-Type` с указанным значением, используйте `TemporaryUploadURLWithType`:
+
+```go
+upload, err := storage.TemporaryUploadURLWithType(r, "incoming/video.mp4", 5*time.Minute, "video/mp4")
+```
+
+При загрузке по этому URL нужен заголовок `Content-Type: video/mp4`, но клиент может отправить его даже при загрузке текстового файла. Если приложение принимает только видео MP4, проверьте загруженный файл перед обработкой.
+
+<a name="file-paths"></a>
+### Пути к файлам
+
+Некоторым инструментам, например библиотекам для работы с изображениями и программам командной строки, нужен файл на диске. Для локального диска `Path` возвращает путь к файлу в файловой системе. Если передать пустой путь, метод вернёт корневой каталог диска. Для нелокального диска, например диска S3 или bucket Laravel Cloud, `Path` возвращает ошибку, соответствующую `errors.ErrUnsupported`. В таком случае читайте байты файла из хранилища:
+
+```go
+path, err := storage.Use("local").Path(r, "imports/orders.csv")
+if errors.Is(err, errors.ErrUnsupported) {
+	// Read the file's bytes from the bucket instead...
+} else if err != nil {
+	return web.Fail(err)
+}
+```
+
+Для [диска с резервным источником чтения](#read-through-disks) метод возвращает путь на основном диске, даже если файл пока есть только на резервном. Для диска с [fake](#testing) он возвращает путь внутри временного каталога этого диска. Файл и его родительские каталоги к этому моменту могут ещё не существовать. Прежде чем передать путь программе, которая будет по нему писать, убедитесь, что каталог существует. Его можно создать, например, с помощью `MakeDirectory`. При чтении и записи Laravel отклоняет символические ссылки, ведущие за пределы корневого каталога диска, но программа, которой вы передадите путь, по такой ссылке перейдёт.
 
 <a name="file-metadata"></a>
 ### Метаданные файлов

@@ -347,7 +347,7 @@ import (
 )
 
 func Show(r *web.Request) *web.Response {
-	post, err := model.FromRoute[models.Post](r, "post")
+	post, err := model.FromRoute[models.Post](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -356,7 +356,13 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-Чтобы искать запись по другому столбцу, например по slug, укажите имя столбца после двоеточия, как в `/blog/{post:slug}`. Тогда `model.FromRoute` найдёт запись по этому столбцу. Функция `FromRoute` работает и в [middleware](middleware.md), потому что ему нужен только запрос. Во вложенном маршруте вроде `/users/{user}/posts/{post}` ищите запись среди записей указанного пользователя, чтобы запись одного пользователя никогда не открывалась по URL другого. Подробнее об этом в разделе о том, [как найти модель по маршруту](models.md#finding-a-model-from-a-route).
+`FromRoute` ищет параметр по имени типа модели в формате snake_case. Так, `Post` соответствует `{post}`, а `BlogPost` — `{blog_post}`. Если в маршруте другое имя параметра, как в `/articles/{article}`, укажите его явно:
+
+```go
+post, err := model.FromRoute[models.Post](r, "article")
+```
+
+Чтобы искать запись по другому столбцу, например по slug, укажите имя столбца после двоеточия, как в `/blog/{post:slug}`. Тогда `model.FromRoute` найдёт запись по этому столбцу. Функция `FromRoute` работает и в [middleware](middleware.md), потому что ей нужен только запрос. Во вложенном маршруте вроде `/users/{user}/posts/{post}` ищите запись среди записей указанного пользователя, чтобы запись одного пользователя никогда не открывалась по URL другого. Подробнее об этом в разделе о том, [как найти модель по маршруту](models.md#finding-a-model-from-a-route).
 
 <a name="named-routes"></a>
 ## Именованные маршруты
@@ -367,7 +373,7 @@ func Show(r *web.Request) *web.Response {
 route.Get("/users/{user}", users.Show).Name("users.show")
 ```
 
-В обработчике или middleware передайте имя и параметры маршрута в `urls.Route`, чтобы получить его URL, или в `web.RedirectRoute`, чтобы перенаправить пользователя на этот URL:
+В обработчике или middleware передайте имя маршрута в `urls.Route`, чтобы получить его URL, или в `web.RedirectRoute`, чтобы перенаправить пользователя на этот URL. Если у маршрута один параметр, передайте его значение сразу после имени маршрута:
 
 ```go
 import (
@@ -375,7 +381,15 @@ import (
 	"go.laravel.com/web"
 )
 
-link, err := urls.Route(r, "users.show", "user", 7) // http://localhost/users/7
+link, err := urls.Route(r, "users.show", 7) // http://localhost/users/7
+
+return web.RedirectRoute("users.show", 7)
+```
+
+Имя параметра можно указать и явно. Оба способа дают один и тот же URL для `/users/{user}`:
+
+```go
+link, err := urls.Route(r, "users.show", "user", 7)
 
 return web.RedirectRoute("users.show", "user", 7)
 ```
@@ -383,19 +397,36 @@ return web.RedirectRoute("users.show", "user", 7)
 Вместо ID можно передать саму модель. Laravel подставит в параметр ключ маршрута модели. По умолчанию это её ID. Модель может задать другой столбец через [`RouteKeyName`](models.md#finding-a-model-from-a-route), а если столбец указан в самом маршруте, Laravel возьмёт значение из него. Например, для `/blog/{post:slug}` это значение slug:
 
 ```go
-link, err := urls.Route(r, "posts.show", "post", &post) // http://localhost/posts/42
+link, err := urls.Route(r, "posts.show", &post) // http://localhost/posts/42
 
-return web.RedirectRoute("blog.show", "post", &post) // http://localhost/blog/hello-world
+return web.RedirectRoute("blog.show", &post) // http://localhost/blog/hello-world
 ```
 
-Если у маршрута несколько параметров, передавайте пары из имени и значения по порядку. Здесь тоже можно передавать модели:
+Для вложенного маршрута вроде `/posts/{post}/comments/{comment}` можно передать обе модели напрямую. Как и [`model.FromRoute`](models.md#finding-a-model-from-a-route), Laravel сопоставляет каждую модель с параметром по имени её типа в формате snake_case. Например, `Post` соответствует `{post}`, а `Comment` — `{comment}`, поэтому порядок моделей не важен:
 
 ```go
 // http://localhost/posts/42/comments/7
-link, err := urls.Route(r, "comments.show", "post", &post, "comment", &comment)
+link, err := urls.Route(r, "comments.show", &post, &comment)
+
+return web.RedirectRoute("comments.show", &post, &comment)
 ```
 
-Ссылки используют имя маршрута, поэтому его путь можно изменить, не правя код, который на него ссылается.
+Можно также указать имя каждого параметра явно. Передайте имена и значения парами или воспользуйтесь map `urls.Params`. Оба вызова дают один и тот же URL:
+
+```go
+link, err := urls.Route(r, "comments.show", "post", &post, "comment", &comment)
+
+link, err = urls.Route(r, "comments.show", urls.Params{
+	"post":    &post,
+	"comment": &comment,
+})
+```
+
+Указывайте имена явно, если передаёте ID, если имена параметров отличаются от имён моделей или если два параметра принимают модели одного типа. Например, Laravel не может определить, какой `User` обозначает отправителя, а какой — получателя:
+
+```go
+return web.RedirectRoute("messages.show", "sender", &sender, "recipient", &recipient)
+```
 
 Чтобы сослаться на маршрут в [представлении](templates.md#urls), передайте в `route` имя маршрута, а затем параметры парами из имени и значения:
 
@@ -582,7 +613,7 @@ route.Resource("photos", routing.Resource{
 ```go
 // handlers/photos/photos.go
 func Show(r *web.Request) *web.Response {
-	photo, err := model.FromRoute[models.Photo](r, "photo")
+	photo, err := model.FromRoute[models.Photo](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -592,7 +623,7 @@ func Show(r *web.Request) *web.Response {
 ```
 
 ```go
-link, err := urls.Route(r, "photos.show", "photo", &photo) // http://localhost/photos/42
+link, err := urls.Route(r, "photos.show", &photo) // http://localhost/photos/42
 ```
 
 Имя параметра — это имя ресурса в единственном числе, где дефисы заменены на подчёркивания. Так, у `photos` параметр называется `{photo}`, а у `blog-posts` — `{blog_post}`. Обработчик читает последний через `r.PathValue("blog_post")`. Чтобы задать другое имя, укажите его в поле `Parameter`:

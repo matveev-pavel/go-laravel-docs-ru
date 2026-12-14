@@ -184,7 +184,7 @@ token := str.Random(40)      // 40 letters and digits
 password := str.Password(16) // letters, digits, and symbols
 id := str.UUID()             // a version 4 UUID
 ordered := str.UUID7()       // a version 7 UUID, which sorts by time
-ulid := str.ULID()           // a ULID, such as 01ARZ3NDEKTSV4RRFFQ69G5FAV
+ulid := str.ULID()           // a ULID, such as 01arz3ndektsv4rrffq69g5fav
 ```
 
 `str.UUID7` и `str.ULID` помещают метку времени создания в начало идентификатора. Такие значения сортируются в хронологическом порядке и добавляются в конец индексов базы данных, поэтому они лучше подходят для первичных ключей, чем случайные значения `str.UUID`. Для столбца `uuid` выбирайте `str.UUID7`, а для более короткого ключа из 26 символов — `str.ULID`.

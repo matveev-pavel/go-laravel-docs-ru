@@ -19,6 +19,7 @@
     - [Игнорирование ошибок](#ignoring-errors)
     - [Формирование ответов об ошибках](#rendering-errors)
     - [Изменение каждого ответа об ошибке](#adjusting-every-error-response)
+    - [Форматирование ответов об ошибках в JSON](#formatting-json-error-responses)
     - [Исключение полей при сохранении введённых данных](#keeping-input-out-of-old-input)
     - [Ошибки из пакетов](#errors-from-packages)
     - [Проверка свойств ошибки](#inspecting-errors)
@@ -61,7 +62,7 @@ import (
 )
 
 func Show(r *web.Request) *web.Response {
-	user, err := model.FromRoute[models.User](r, "user")
+	user, err := model.FromRoute[models.User](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -188,7 +189,7 @@ func (subscriptionRequired) Respond(r *web.Request) *web.Response {
 По низкоуровневой ошибке вроде `connection refused` редко понятно, что делало приложение в момент сбоя. Чтобы в log был виден контекст, оберните ошибку через `fmt.Errorf` с `%w`:
 
 ```go
-post, err := model.FromRoute[models.Post](r, "post")
+post, err := model.FromRoute[models.Post](r)
 if err != nil {
 	return web.Fail(fmt.Errorf("loading post %s for editing: %w", r.PathValue("post"), err))
 }
@@ -196,7 +197,7 @@ if err != nil {
 
 Контекст становится началом сообщения. В log вы увидите `loading post 42 for editing: ...`, а следом — сообщение исходной ошибки. Обёртка сохраняет код состояния исходной ошибки, поэтому `404` с контекстом остаётся `404`, а `errors.Is` и `errors.As` по-прежнему находят исходную ошибку.
 
-Контекст предназначен для разработчиков. Laravel записывает полный текст в log и передаёт его целиком, когда сообщает об ошибке. В ответ попадает только сообщение той ошибки, которая задала код состояния, поэтому в контекст можно безопасно добавлять ID или имена tenant. Даже если к ошибке добавлен контекст, ответ с кодом `404` содержит «Not Found». Чтобы изменить страницу, которую видят пользователи, настройте [страницы ошибок](#error-pages).
+Контекст предназначен для разработчиков, а не для конечных пользователей. Laravel записывает полный текст в log и передаёт его целиком, когда сообщает об ошибке. В ответ попадает только сообщение той ошибки, которая задала код состояния, поэтому в контекст можно безопасно добавлять ID или имена tenant. Даже если к ошибке добавлен контекст, ответ с кодом `404` содержит «Not Found». Чтобы изменить страницу, которую видят пользователи, настройте [страницы ошибок](#error-pages).
 
 <a name="http-errors"></a>
 ## Ошибки HTTP
@@ -216,7 +217,7 @@ import (
 )
 
 func Destroy(r *web.Request) *web.Response {
-	post, err := model.FromRoute[models.Post](r, "post")
+	post, err := model.FromRoute[models.Post](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -231,13 +232,13 @@ func Destroy(r *web.Request) *web.Response {
 }
 ```
 
-Пользователь видит стандартное сообщение для этого кода состояния, например «Forbidden». Чтобы показать своё сообщение, используйте `web.Abortf`. Она форматирует сообщение так же, как `fmt.Errorf`:
+Пользователь видит стандартное сообщение для этого кода состояния, например «Forbidden». Чтобы показать своё сообщение, используйте `web.Abortf`. Эта функция форматирует сообщение так же, как `fmt.Errorf`:
 
 ```go
 return web.Abortf(http.StatusConflict, "The name %q is taken.", user.Name)
 ```
 
-Функции `web.Abort` и `web.Abortf` формируют ответ, поэтому вернуть его могут только обработчик или middleware. Вызванный обработчиком код возвращает значение типа `error`. Например, попытка отметить заявку как решённую приводит к конфликту, если у неё уже такой статус. Верните ошибку через `web.Errorf`. Она принимает тот же код состояния и сообщение, что и `web.Abortf`:
+Функции `web.Abort` и `web.Abortf` формируют ответ, поэтому вернуть его могут только обработчик или middleware. Вызванный обработчиком код возвращает значение типа `error`. Например, попытка отметить заявку как решённую приводит к конфликту, если у неё уже такой статус. Верните ошибку через `web.Errorf`. Эта функция принимает тот же код состояния и сообщение, что и `web.Abortf`:
 
 ```go
 func Resolve(ctx context.Context, ticket *models.Ticket) error {
@@ -327,7 +328,7 @@ import (
 )
 
 func Show(r *web.Request) *web.Response {
-	product, err := model.FromRoute[models.Product](r, "product")
+	product, err := model.FromRoute[models.Product](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -350,7 +351,7 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-`r.Report` записывает ошибку в log вместе с [контекстом](logging.md#adding-context) запроса и передаёт её в hook для сообщений об ошибках. Функция пропускает ожидаемые исходы, поэтому вызов для ошибки с кодом `404` ничего не делает.
+`r.Report` записывает ошибку в log вместе с [контекстом](logging.md#adding-context) запроса и передаёт её в hook для сообщений об ошибках. Метод пропускает ожидаемые исходы, поэтому вызов для ошибки с кодом `404` ничего не делает.
 
 Код ниже обработчика (например, job или функция, которую вызывают и обработчик, и команда) получает контекст `ctx` вместо запроса. Чтобы сообщить об ошибке в таком коде, используйте `laravel.Report`. Функция работает при обработке запроса, выполнении job, команды, listener или задачи по расписанию:
 
@@ -494,6 +495,33 @@ func finishError(r *web.Request, res *web.Response, err error) *web.Response {
 	return res.WithHeader("Cache-Control", "no-store")
 }
 ```
+
+<a name="formatting-json-error-responses"></a>
+### Форматирование ответов об ошибках в JSON
+
+Если все ответы об ошибках в вашем API должны соответствовать единой схеме, например RFC 7807 Problem Details, используйте `Respond` вместе с `web.PublicMessage` и `res.WithBody`. `PublicMessage` возвращает безопасное для клиента сообщение без контекста для разработчиков, а вне режима отладки — и без внутренних подробностей сбоя. Метод `WithBody` заменяет тело ответа и сохраняет код состояния и заголовки, например `Retry-After`:
+
+```go
+func finishError(r *web.Request, res *web.Response, err error) *web.Response {
+	if !r.ExpectsJSON() {
+		return res
+	}
+
+	body := map[string]any{
+		"type":   "about:blank",
+		"title":  http.StatusText(res.Status),
+		"status": res.Status,
+		"detail": web.PublicMessage(r, err),
+	}
+	if invalid, ok := errors.AsType[*web.InputError](err); ok {
+		body["errors"] = invalid.Fields
+	}
+
+	return res.WithBody(web.JSON(body)).WithHeader("Content-Type", "application/problem+json")
+}
+```
+
+Чтобы только на отдельных маршрутах проверить ошибку, по которой сформирован ответ, или изменить формат этого ответа, вызывайте `res.Cause()` в middleware маршрута. Метод возвращает ошибку, по которой Laravel сформировал стандартный ответ об ошибке, или `nil` для обычного ответа. Middleware маршрута не выполняется для запросов без подходящего маршрута, на которые Laravel отвечает кодом `404` или `405`. Если для всего API нужен единый формат, используйте `Errors.Respond`.
 
 <a name="keeping-input-out-of-old-input"></a>
 ### Исключение полей при сохранении введённых данных

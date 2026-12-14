@@ -7,6 +7,7 @@
     - [Настройка дополнительных соединений](#defining-more-connections)
     - [Точность времени](#time-precision)
     - [Опции драйвера](#driver-options)
+    - [Пароли с коротким сроком действия](#short-lived-passwords)
 - [Выполнение запросов](#running-queries)
     - [Выполнение запроса на выборку](#running-a-select-query)
     - [Выполнение операторов вставки, обновления и удаления](#running-insert-update-and-delete-statements)
@@ -106,7 +107,7 @@ import "go.laravel.com/config"
 func configure(cfg *config.Config, env *config.Env) {
 	cfg.Database.Connections = map[string]config.Connection{
 		"reporting": {
-			URL:            env.String("REPORTING_DATABASE_URL", ""),
+			URL:            env.String("REPORTING_DATABASE_URL"),
 			MaxConnections: 20,
 		},
 	}
@@ -129,7 +130,7 @@ DB_MAX_CONNECTIONS=25
 
 Для именованного соединения задайте поле `MaxConnections` в `config.Connection`, как в примере с `reporting` выше. Laravel откладывает открытие подключения до первого запроса, поэтому недоступная база данных не мешает запуску приложения.
 
-Если каждое новое подключение в пуле требует настроек сессии, например `search_path` для PostgreSQL или `PRAGMA` для SQLite, перечислите эти операторы в `Init`. Для соединения по умолчанию используйте `cfg.Database.Init`, для именованного — соответствующую структуру `config.Connection`.
+Если каждое новое подключение в пуле требует настроек сессии, например `search_path` для PostgreSQL или `PRAGMA` для SQLite, перечислите эти операторы в `cfg.Database.Init` для соединения по умолчанию или в поле `Init` структуры `config.Connection` для именованного соединения.
 
 ```go
 func configure(cfg *config.Config, env *config.Env) {
@@ -145,7 +146,7 @@ func configure(cfg *config.Config, env *config.Env) {
 <a name="time-precision"></a>
 ### Точность времени
 
-По умолчанию каждое соединение с базой данных хранит время с точностью до микросекунды (6 знаков после запятой в секундах). Это максимальная точность PostgreSQL и MySQL. Перед записью `time.Time` Laravel отбрасывает лишние знаки до точности соединения, чтобы база данных их не округляла. Столбцы для времени, созданные [конструктором схемы](schema.md#column-types), по умолчанию используют ту же точность. Если записать строку с отметкой времени `date.Now(ctx)`, эта отметка никогда не округлится в сторону будущего. Запрос записей до текущего момента всегда найдёт эту строку.
+По умолчанию каждое соединение с базой данных хранит время с точностью до микросекунды (6 знаков после запятой в секундах). Это максимальная точность PostgreSQL и MySQL. Перед записью `time.Time` Laravel усекает значение до точности соединения, а не даёт базе данных его округлить. Столбцы для времени, созданные [конструктором схемы](schema.md#column-types), по умолчанию используют ту же точность. Если записать строку с отметкой времени `date.Now(ctx)`, эта отметка никогда не округлится в сторону будущего. Запрос записей до текущего момента всегда найдёт эту строку.
 
 Чтобы хранить время в целых секундах или задать точность от `0` до `6` знаков после запятой, укажите `DB_TIME_PRECISION` в файле `.env`.
 
@@ -158,13 +159,13 @@ DB_TIME_PRECISION=0
 ```go
 cfg.Database.Connections = map[string]config.Connection{
 	"legacy": {
-		URL:           env.String("LEGACY_DATABASE_URL", ""),
+		URL:           env.String("LEGACY_DATABASE_URL"),
 		TimePrecision: time.Second,
 	},
 }
 ```
 
-Если вы задаёте точность столбца через `.Precision(n)` в миграции, она должна быть не ниже точности соединения. При меньшей точности столбца база данных округлит входящие значения. При большей точности в столбец всё равно попадут только значения, усечённые до точности соединения.
+Если вы задаёте точность столбца через `.Precision(n)` в миграции, она должна быть не ниже точности соединения. При меньшей точности столбца база данных округлит входящие значения, а не усечёт их. При большей точности в столбец всё равно попадут только значения, усечённые до точности соединения.
 
 > [!NOTE]
 > Если вы меняете `DB_TIME_PRECISION` в приложении, где миграции уже выполнялись, создайте новую миграцию и обновите существующие столбцы времени через `.Precision(n).Change()`.
@@ -183,6 +184,46 @@ DATABASE_URL=mysql://app:secret@db.internal/app?tls=true
 ```
 
 PostgreSQL принимает те же параметры, что и утилита `psql`, например `sslmode` и `connect_timeout`. MySQL и MariaDB принимают [опции драйвера MySQL для Go](https://github.com/go-sql-driver/mysql#parameters), в том числе `tls` и `timeout`. Если пароль содержит символы вроде `@`, `/` или `:`, используйте в URL процентное кодирование. Например, `p@ss` станет `p%40ss`.
+
+<a name="short-lived-passwords"></a>
+### Пароли с коротким сроком действия
+
+В некоторых базах данных для входа используют пароль с ограниченным сроком действия. Это может быть [token аутентификации IAM](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.IAMDBAuth.html) для Amazon RDS или Aurora, который действует 15 минут, или пароль, который меняет менеджер секретов. Вместо пароля в `DATABASE_URL` задайте callback `Password` в `cfg.Database` или в настройках именованного соединения `config.Connection` в функции `configure`. Пул вызывает этот callback при открытии каждого нового физического соединения и передаёт ему контекст вызывающего кода, а также хост, порт и имя пользователя для входа в базу данных.
+
+```go
+// bootstrap/app.go
+package bootstrap
+
+import (
+	"context"
+
+	"go.laravel.com/config"
+)
+
+func configure(cfg *config.Config, env *config.Env) {
+	cfg.Database.Password = func(
+		ctx context.Context,
+		req config.PasswordRequest,
+	) (string, error) {
+		// Retrieve the password from AWS RDS IAM auth, a secrets manager, etc...
+		return fetchPassword(ctx, req.Host, req.Port, req.Username)
+	}
+}
+```
+
+Callback выполняется только при открытии соединения. Поэтому открытое соединение продолжает работать и после истечения срока действия пароля. Callback получает контекст вызывающего кода, поэтому отмена контекста или наступление крайнего срока прерывает получение пароля, если оно зависло. Если callback возвращает ошибку, запрос завершается с ошибкой `db.ErrPassword`, которая оборачивает исходную ошибку. У каждого хоста для записи и каждой реплики для чтения свой `config.PasswordRequest`, поэтому token, подписанный для одного хоста, не используется для другого. При выгрузке и загрузке схемы пароль из callback также передаётся в `pg_dump`, `psql`, `mysqldump` и `mysql`. Соединения с SQLite не используют пароль для входа и отклоняют callback `Password`.
+
+Для аутентификации IAM в RDS и Aurora подписывайте token внутри callback (например, с помощью `auth.BuildAuthToken` из AWS SDK), оставьте `DATABASE_URL` без пароля и сделайте TLS обязательным.
+
+```ini
+DATABASE_URL=postgres://app@my-db.abc123.us-east-1.rds.amazonaws.com/app?sslmode=verify-full&sslrootcert=/etc/ssl/rds-global-bundle.pem
+```
+
+Для аутентификации IAM в MySQL или Aurora MySQL добавьте `allowCleartextPasswords=true` и обязательно настройте TLS (например, с помощью `tls=true` или зарегистрированной конфигурации TLS с набором сертификатов центров сертификации RDS).
+
+```ini
+DATABASE_URL=mysql://app@my-db.abc123.us-east-1.rds.amazonaws.com/app?tls=true&allowCleartextPasswords=true
+```
 
 <a name="running-queries"></a>
 ## Выполнение запросов

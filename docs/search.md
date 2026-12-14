@@ -43,6 +43,7 @@ type Post struct {
 	UserID    int64     `json:"user_id" search:"filterable"`
 	Title     string    `json:"title" search:"text,weight=3"`
 	Body      string    `json:"body" search:"fulltext"`
+	Category  string    `json:"category" search:"filterable"`
 	Published bool      `json:"published" search:"filterable"`
 	CreatedAt time.Time `json:"created_at" search:"filterable,sortable"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -339,12 +340,12 @@ posts, err := search.Query[models.Post](terms).
 	Get(r)
 ```
 
-По умолчанию результаты упорядочены по релевантности. Если на странице поиска пользователи могут выбрать другой порядок, например сначала показывать новые посты или сортировать товары по цене, вызовите `OrderBy`, `OrderByDesc`, `Latest` или `Oldest`:
+По умолчанию результаты упорядочены по релевантности. Чтобы отсортировать результаты по другому полю, вызовите `OrderBy` или `OrderByDesc`. Без аргументов `Latest()` и `Oldest()` сортируют по `created_at`. Чтобы выбрать другой столбец, передайте его имя, например `Latest("published_at")`. Пометьте столбец, по которому сортируете, тегом `search:"sortable"`:
 
 ```go
 posts, err := search.Query[models.Post](terms).
 	WhereEq("published", true).
-	Latest("created_at").
+	Latest().
 	Get(r)
 ```
 
@@ -362,7 +363,7 @@ documents, err := search.Query[models.Document](terms).
 	Paginate(r, r.Page(15))
 ```
 
-Некоторые фильтры применяются, только когда пользователь их задаёт, например выбирает категорию в меню рядом с полем поиска. Передайте в `When` условие и функцию, которая добавляет фильтр. Метод вызовет функцию, только если условие истинно. Так все вызовы можно оставить в одной цепочке, без повторного присваивания переменной:
+Если рядом с полем поиска можно выбрать категорию, используйте `WhereEqIf`. Фильтр по категории применяется, только если читатель её выбрал. Первый аргумент определяет, добавит ли Laravel фильтр. Поэтому фильтровать можно и по таким значениям, как `0` или `false`:
 
 ```go
 type PostSearch struct {
@@ -377,12 +378,19 @@ if err != nil {
 
 posts, err := search.Query[models.Post](params.Q).
 	WhereEq("published", true).
-	When(params.Category != "", func(
-		q *search.Builder[models.Post],
-	) *search.Builder[models.Post] {
-		return q.WhereEq("category", params.Category)
-	}).
+	WhereEqIf(params.Category != "", "category", params.Category).
 	Paginate(r, r.Page(15))
+```
+
+Когда от одного условия зависят несколько частей запроса, передайте callback в `When`. Например, если автор, вошедший в систему, отмечает «Только мои посты», можно показать только его посты, начиная с самых новых:
+
+```go
+posts, err := search.Query[models.Post](terms).
+	WhereEq("published", true).
+	When(onlyMine, func(q *search.Builder[models.Post]) *search.Builder[models.Post] {
+		return q.WhereEq("user_id", user.ID).Latest()
+	}).
+	Get(r)
 ```
 
 Передавайте в фильтр значение того же типа, что и поле, например целое число для `team_id`, `bool` для `published` или `time.Time` для `created_at`. Laravel передаёт значение движку как есть, за исключением `time.Time`: его Laravel преобразует в секунды с начала эпохи Unix, как в индексе. Поэтому сначала преобразуйте дату или число из строки запроса в нужный тип, а затем фильтруйте по этому значению.

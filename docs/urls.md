@@ -23,7 +23,7 @@
 <a name="configuration"></a>
 ## Конфигурация
 
-Каждая функция пакета `urls` принимает первым аргументом `context.Context`. По контексту Laravel определяет, откуда взять схему и хост. При обработке HTTP-запроса передайте `r`, и эти данные будут взяты из запроса. Вне запроса, например в [job, отправленном в queue](queues.md) или в [консольной команде](console.md), передайте `ctx`, который Laravel передал этому job или команде. В таком случае Laravel использует переменную окружения `APP_URL`. В production обязательно укажите в `APP_URL` публичный URL приложения, чтобы ссылки, отправленные из фоновых job, не вели на `http://localhost`.
+Каждая функция пакета `urls` принимает первым аргументом `context.Context`. По контексту Laravel определяет, откуда взять схему и хост. При обработке HTTP-запроса передайте `r`, и эти данные будут взяты из запроса. Вне запроса, например в [job в queue](queues.md) или в [консольной команде](console.md), передайте `ctx`, который Laravel передал этому job или команде. В таком случае Laravel использует переменную окружения `APP_URL`. В production обязательно укажите в `APP_URL` публичный URL приложения, чтобы ссылки, отправленные из фоновых job, не вели на `http://localhost`.
 
 ```ini
 APP_URL=https://example.com
@@ -34,7 +34,7 @@ APP_URL=https://example.com
 
 Чтобы сгенерировать URL для любого [именованного маршрута](routing.md#named-routes) приложения, передайте его имя в `urls.Route`. Ссылки строятся по имени маршрута. Если позже изменить его путь, Laravel автоматически будет использовать новый путь во всех URL, которые генерирует для этого маршрута.
 
-Например, для маршрута, зарегистрированного как `route.Get("/users/{user}", users.Show).Name("users.show")`, обработчик может сгенерировать URL для пользователя `1` следующим образом.
+Например, для маршрута, зарегистрированного как `route.Get("/users/{user}", users.Show).Name("users.show")`, обработчик может сгенерировать URL для пользователя `1` следующим образом:
 
 ```go
 package users
@@ -45,7 +45,7 @@ import (
 )
 
 func Store(r *web.Request) *web.Response {
-	link, err := urls.Route(r, "users.show", "user", 1) // "http://example.com/users/1"
+	link, err := urls.Route(r, "users.show", 1) // "http://example.com/users/1"
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -61,10 +61,11 @@ func Store(r *web.Request) *web.Response {
 <a name="route-parameters"></a>
 ### Параметры маршрута
 
-После имени маршрута передайте параметры парами из имени и значения. Для маршрута без параметров достаточно имени. Параметр, имя которого не совпадает ни с одним из заполнителей `{placeholders}` маршрута, добавляется в строку запроса URL.
+Если у маршрута один параметр, можно передать только его значение или указать и имя, и значение. Чтобы передать несколько ID, укажите для каждого параметра сначала имя, затем значение. Именованные параметры, которых нет в маршруте, попадут в строку запроса.
 
 ```go
 urls.Route(r, "home")                                   // "http://example.com"
+urls.Route(r, "users.show", 1)                          // "http://example.com/users/1"
 urls.Route(r, "users.show", "user", 1)                  // "http://example.com/users/1"
 urls.Route(r, "comments.show", "post", 1, "comment", 2) // "http://example.com/posts/1/comments/2"
 
@@ -75,7 +76,24 @@ urls.Route(r, "users.index", "page", 2)
 urls.Route(r, "users.show", "user", 1, "tab", "posts")
 ```
 
-Иногда набор параметров определяется во время выполнения. Например, ссылка сохраняет фильтр поиска, только если пользователь его задал. В таком случае сопоставьте каждому имени параметра его значение в map типа `urls.Params`. Передайте эту map вместо пар.
+Если у вас уже есть модели, их можно передать напрямую. Например, чтобы сгенерировать ссылку на `/posts/{post}/comments/{comment}`, передайте `Post` и `Comment`. Laravel преобразует имя типа каждой модели в snake_case и по этому имени находит параметр домена или пути. Поэтому модели можно передавать в любом порядке.
+
+```go
+link, err := urls.Route(r, "comments.show", &post, &comment)
+```
+
+Если две модели соответствуют одному и тому же параметру или для модели нет подходящего параметра, `urls.Route` возвращает ошибку. Имена параметров всегда можно задать явно, передав пары из имени и значения или собрав их в одной map типа `urls.Params`.
+
+```go
+link, err := urls.Route(r, "comments.show", "post", &post, "comment", &comment)
+
+link, err = urls.Route(r, "comments.show", urls.Params{
+	"post":    &post,
+	"comment": &comment,
+})
+```
+
+Map также пригодится, когда набор параметров определяется при генерации ссылки. Например, в ссылке можно сохранить фильтр поиска, только если пользователь его задал.
 
 ```go
 params := urls.Params{"page": 2}
@@ -99,7 +117,7 @@ urls.Route(r, "archive", "year", r.PathValue("year"), "month", r.PathValue("mont
 <a name="domain-parameters"></a>
 ### Параметры домена
 
-Если маршрут входит в [группу маршрутов с доменом](routing.md#domain-routing), `urls.Route` строит хост URL на основе этого домена. Параметры домена всегда передавайте явно, поскольку Laravel никогда не берёт их из текущего запроса. Как и параметры пути, их передают парами из имени и значения.
+Если маршрут входит в [группу маршрутов с доменом](routing.md#domain-routing), `urls.Route` строит хост URL на основе этого домена. Передавайте параметры домена вместе с параметрами пути. Laravel никогда не берёт параметры домена из текущего запроса.
 
 В примере ниже маршрут с именем `users.show` и путём `/users/{user}` входит в группу с доменом `{account}.example.com`.
 
@@ -111,7 +129,7 @@ urls.Route(r, "users.show", "account", "acme", "user", 42)
 <a name="models-and-your-own-types"></a>
 ### Модели и собственные типы
 
-Ссылки на [модель](models.md) нужны часто, поэтому в качестве параметра маршрута можно передать саму модель или указатель на неё. Laravel подставит в параметр ID модели либо значение из выбранного столбца. Имя этого столбца возвращает [метод `RouteKeyName`](models.md#finding-a-model-from-a-route) модели, или оно явно указано в заполнителе маршрута (например, `slug` в `{post:slug}`).
+Ссылки на [модель](models.md) нужны часто, поэтому в качестве параметра маршрута можно передать саму модель или указатель на неё. Laravel подставит в параметр ID модели, значение столбца, который возвращает [метод `RouteKeyName`](models.md#finding-a-model-from-a-route), или конкретного столбца, указанного в маршруте (например, `slug` в `{post:slug}`).
 
 Например, этот обработчик API возвращает пост и URL его комментариев.
 
@@ -127,13 +145,13 @@ import (
 )
 
 func Show(r *web.Request) *web.Response {
-	post, err := model.FromRoute[models.Post](r, "post")
+	post, err := model.FromRoute[models.Post](r)
 	if err != nil {
 		return web.Fail(err)
 	}
 
 	// "http://example.com/posts/42/comments"
-	comments, err := urls.Route(r, "posts.comments.index", "post", &post)
+	comments, err := urls.Route(r, "posts.comments.index", &post)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -161,7 +179,7 @@ func (c Category) String() string {
 }
 
 // "http://example.com/articles/engineering"
-link, err := urls.Route(r, "articles.category", "category", Engineering)
+link, err := urls.Route(r, "articles.category", Engineering)
 ```
 
 <a name="urls-for-paths"></a>
@@ -213,7 +231,7 @@ func Show(r *web.Request) *web.Response {
 import "go.laravel.com/urls"
 
 // "http://example.com/unsubscribe/1?signature=…"
-link, err := urls.SignedRoute(r, "unsubscribe", "user", 1)
+link, err := urls.SignedRoute(r, "unsubscribe", 1)
 ```
 
 Для ссылки с ограниченным сроком действия, например для скачивания счёта, вызовите `urls.TemporarySignedRoute` и укажите, сколько времени ссылка должна работать. Если ссылка должна перестать работать в конкретный момент, например при наступлении срока оплаты счёта, передайте этот момент в `urls.TemporarySignedRouteUntil`.
@@ -221,9 +239,9 @@ link, err := urls.SignedRoute(r, "unsubscribe", "user", 1)
 ```go
 import "time"
 
-download, err := urls.TemporarySignedRoute(r, "invoices.download", 30*time.Minute, "invoice", 42)
+download, err := urls.TemporarySignedRoute(r, "invoices.download", 30*time.Minute, 42)
 
-payment, err := urls.TemporarySignedRouteUntil(r, "invoices.pay", invoice.DueAt, "invoice", invoice.ID)
+payment, err := urls.TemporarySignedRouteUntil(r, "invoices.pay", invoice.DueAt, &invoice)
 ```
 
 Laravel подписывает URL с помощью ключа приложения `APP_KEY`. Если `APP_KEY` не задан, подписать URL не получится. Для подписанных URL также зарезервированы параметры строки запроса `signature` и `expires`. Избегайте этих имён для собственных параметров маршрута и строки запроса.
@@ -256,7 +274,7 @@ func Unsubscribe(r *web.Request) *web.Response {
 ```
 
 > [!WARNING]
-> Подпись охватывает только URL. Читайте подписанные значения из параметров маршрута через `r.PathValue` или из строки запроса через `r.Query`. Методы `r.Validate` и `r.Bind` для этого использовать нельзя.
+> Подпись охватывает только URL, а не тело запроса. Читайте подписанные значения из параметров маршрута через `r.PathValue` или из строки запроса через `r.Query`. Методы `r.Validate` и `r.Bind` для этого использовать нельзя.
 
 Некоторые почтовые сервисы автоматически добавляют к ссылкам в исходящих письмах параметры для отслеживания, например `utm_source`. Если это происходит, подпись становится недействительной. Чтобы разрешить отдельные параметры строки запроса на одном маршруте, перечислите их в поле `Ignore` у `ValidateSignature`.
 

@@ -276,6 +276,12 @@ db.Table("coupons").WhereLike("code", "SUMMER%", true)
 
 Метод `WhereNotLike` принимает те же аргументы и оставляет строки, которые не соответствуют шаблону. Методы `OrWhereLike` и `OrWhereNotLike` присоединяют свои условия через `or`.
 
+Для поля поиска используйте `WhereContains`. Метод ищет текст в любой части значения столбца без учёта регистра. Символы `%` и `_` он воспринимает буквально, поэтому поиск `50%` не найдёт `500`:
+
+```go
+db.Table("offers").WhereContains("title", "50%")
+```
+
 Метод `WhereNull` проверяет, равно ли значение `NULL`, а `WhereNotNull` добавляет проверку `IS NOT NULL`. При сравнении с `nil`, например в `Where("deleted_at", "=", nil)`, Laravel также записывает в SQL `is null`:
 
 ```go
@@ -555,10 +561,11 @@ documents, err := db.Table("documents").
 db.Table("users").OrderByDesc("created_at").OrderBy("name")
 ```
 
-Методы `Latest` и `Oldest` сортируют по столбцу даты. Первый ставит в начало самые свежие записи, второй — самые старые. Этого достаточно для большинства лент и журналов активности:
+Методы `Latest()` и `Oldest()` сортируют по `created_at`. Первый ставит в начало самые свежие записи, второй — самые старые. Можно передать другой столбец, например столбец с датой публикации поста:
 
 ```go
-db.Table("logins").Latest("created_at").Limit(10)
+db.Table("logins").Latest().Limit(10)
+db.Table("posts").Oldest("published_at")
 ```
 
 Сортируйте по столбцам, которые не допускают `NULL`, например по `created_at`. Разные базы данных по-разному располагают `NULL` при сортировке.
@@ -574,7 +581,7 @@ db.Table("tickets").InOrderOf("status", "escalated", "open", "pending").OrderBy(
 ```go
 quote, err := db.Table("quotes").InRandomOrder().Value[string](ctx, "body")
 
-newest := db.Table("posts").Latest("created_at")
+newest := db.Table("posts").Latest()
 byTitle := newest.Reorder().OrderBy("title")
 ```
 
@@ -622,36 +629,41 @@ db.Table("users").OrderBy("id").ForPage(3, 15) // limit 15 offset 30
 ```go
 newest := db.Table("comments").
 	WhereIn("post_id", postIDs).
-	Latest("created_at").
+	Latest().
 	Limit(3).
 	LimitPer("post_id")
 ```
 
 Чтобы прочитать номер текущей страницы из запроса и автоматически создать ссылки для пагинации, используйте `Paginate`. Подробнее в [руководстве по пагинации](pagination.md).
 
+Если вы используете запрос с пагинацией и для экспорта, вызовите `WithoutLimit`, чтобы снять лимит на число строк, и `Offset(0)`, чтобы начать с первой строки. Исходный запрос по-прежнему возвращает запрошенную страницу:
+
+```go
+page := db.Table("users").OrderBy("id").ForPage(3, 15)
+allUsers := page.WithoutLimit().Offset(0)
+```
+
 <a name="conditional-clauses"></a>
 ## Добавление частей запроса по условию
 
-Иногда часть запроса нужна только при определённом условии, например если во входящем запросе есть необязательный параметр для фильтрации. Метод `When` применяет изменения из переданной функции, только если условие истинно. Например, этот обработчик ищет посты по фильтрам из строки запроса. Если фильтров нет, он выводит все посты:
+На странице поиска посетители могут заполнить фильтры в любом сочетании. Методы `WhereContainsIf` и `WhereEqIf` добавляют условия к запросу, только если первый аргумент истинен.
+
+Например, передайте поле `Present` значения типа [`validation.Sometimes`](validation.md#fields-a-request-may-leave-out), чтобы отличить `?votes=0` от запроса без этого фильтра. В первом случае запрос найдёт только посты без голосов. Если `votes` не передан, запрос вернёт посты с любым числом голосов:
 
 ```go
 func Search(r *web.Request) *web.Response {
 	var filters struct {
-		Title  string `json:"title"`
-		Author int    `json:"author"`
+		Title string                    `json:"title"`
+		Votes validation.Sometimes[int] `json:"votes"`
 	}
 	if err := r.QueryInto(&filters); err != nil {
 		return web.Fail(err)
 	}
 
 	posts, err := db.Table("posts").
-		When(filters.Title != "", func(q *db.Query) *db.Query {
-			return q.WhereLike("title", "%"+filters.Title+"%", false)
-		}).
-		When(filters.Author != 0, func(q *db.Query) *db.Query {
-			return q.WhereEq("user_id", filters.Author)
-		}).
-		Latest("created_at").
+		WhereContainsIf(filters.Title != "", "title", filters.Title).
+		WhereEqIf(filters.Votes.Present, "votes", filters.Votes.Value).
+		Latest().
 		Get[Post](r)
 	if err != nil {
 		return web.Fail(err)
@@ -660,6 +672,8 @@ func Search(r *web.Request) *web.Response {
 	return web.JSON(posts)
 }
 ```
+
+Если в раскрывающемся списке авторов значение `0` соответствует варианту «Все авторы», используйте `WhereEqIf(authorID != 0, "user_id", authorID)`. Чтобы применить несколько условий разом, используйте [`When`](models.md#scopes).
 
 Если в нескольких запросах действуют одинаковые ограничения, вынесите их в функцию, которая принимает и возвращает `*db.Query`, и применяйте её через `Scope`:
 
@@ -837,11 +851,11 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return web.RedirectRoute("posts.show", "post", id)
+	return web.RedirectRoute("posts.show", id)
 }
 ```
 
-Прежде чем вставлять входные данные, [валидируйте](validation.md) их в приложении.
+В своём приложении [валидируйте](validation.md) входные данные перед вставкой.
 
 Чтобы без ошибки пропустить строки, вставка которых нарушила бы уникальность по индексу, используйте `InsertOrIgnore`. Метод возвращает число вставленных строк:
 

@@ -6,6 +6,114 @@
 
 ---
 
+<a name="unreleased"></a>
+## Невыпущенные изменения
+
+### Переименованные методы и функции для работы с отношениями
+
+Имена [методов для работы с отношениями](model-relationships.md#filtering-by-related-models), которые принимают callback для запроса, теперь оканчиваются на `Where`. Замените имена в вызовах, сохранив аргументы. Callback по-прежнему принимает тот же конструктор запросов, поэтому сортировку и лимиты при жадной загрузке можно оставить.
+
+| Прежнее имя | Новое имя |
+| --- | --- |
+| `WithQuery` | `WithWhere` |
+| `WithCountQuery` | `WithCountWhere` |
+| `model.LoadQuery` | `model.LoadWhere` |
+| `model.LoadManyQuery` | `model.LoadManyWhere` |
+| `WhereHas` | `HasWhere` |
+| `OrWhereHas` | `OrHasWhere` |
+| `WhereDoesntHave` | `DoesntHaveWhere` |
+| `OrWhereDoesntHave` | `OrDoesntHaveWhere` |
+| `WhereHasCount` | `HasCountWhere` |
+
+В ответах с перенаправлением оставьте `WithQuery`, а в запросах к моделям — `WhereDoesntHaveRelation`.
+
+Если вы уже используете цепочку `Has("posts").With("posts")`, оба вызова можно заменить одним `WithRequired("posts")`. Если в обоих запросах один и тот же фильтр, `HasWhere("posts", published).WithWhere("posts", published)` можно заменить на [`WithRequiredWhere("posts", published)`](model-relationships.md#constraining-eager-loads).
+
+### Название отношения последним аргументом
+
+Передавайте название отношения последним аргументом в этих вызовах [для моделей](model-relationships.md#creating-related-models) и [для фабрик](factories.md#factory-relationships). Если типу модели соответствует ровно одно совместимое отношение, название можно опустить. Если подходят несколько отношений, Laravel вызовет панику и перечислит варианты.
+
+| Прежний вызов | Название указано явно | Название определяется автоматически |
+| --- | --- | --- |
+| `model.CreateRelated(r, &post, "comments", &comment)` | `model.CreateRelated(r, &post, &comment, "comments")` | `model.CreateRelated(r, &post, &comment)` |
+| `model.CreateManyRelated(r, &post, "comments", comments)` | `model.CreateManyRelated(r, &post, comments, "comments")` | `model.CreateManyRelated(r, &post, comments)` |
+| `model.Relate(&post, "comments", &comment)` | `model.Relate(&post, &comment, "comments")` | `model.Relate(&post, &comment)` |
+| `model.Associate(&post, "user", &user)` | `model.Associate(&post, &user, "user")` | `model.Associate(&post, &user)` |
+| `WhereBelongsTo("user", &user)` | `WhereBelongsTo(&user, "user")` | `WhereBelongsTo(&user)` |
+| `OrWhereBelongsTo("user", &user)` | `OrWhereBelongsTo(&user, "user")` | `OrWhereBelongsTo(&user)` |
+| `For("user", user)` | `For(user, "user")` | `For(user)` |
+| `Has("posts", 3, posts)` | `Has(3, posts, "posts")` | `Has(3, posts)` |
+| `HasOne("profile", profiles)` | `HasOne(profiles, "profile")` | `HasOne(profiles)` |
+| `HasWith("tags", 2, tags, pinned)` | `HasWith(2, tags, pinned, "tags")` | `HasWith(2, tags, pinned)` |
+
+В интерфейсах и явно заданных типах функций перенесите параметр названия в конец и поменяйте его тип с `string` на `...string`. Вызов `Has("posts")` у конструктора запросов остался прежним.
+
+<a name="attaching-and-detaching-models"></a>
+### Добавление и удаление связей между моделями
+
+Если вы передаёте модели или указатели на них, чтобы [добавить или удалить связь](model-relationships.md#attaching-and-syncing-join-rows), опустите название, когда подходит только одно отношение через промежуточную таблицу. Если вы передаёте ID или UUID либо подходит несколько отношений, используйте вариант с названием:
+
+| Прежний вызов | С названием | Только с моделями |
+| --- | --- | --- |
+| `model.Attach(r, &post, "tags", tag)` | `model.AttachTo(r, &post, "tags", tag)` | `model.Attach(r, &post, tag)` |
+| `model.Detach(r, &post, "tags", tag)` | `model.DetachFrom(r, &post, "tags", tag)` | `model.Detach(r, &post, tag)` |
+| `posts.Attach("tags", tags...)` | `posts.AttachTo("tags", tags...)` | `posts.Attach(tags...)` |
+
+Проверьте вызовы со строковыми ID, даже если код компилируется. Теперь `model.Attach(r, &post, "tags", "abc")` считает обе строки значениями, которые нужно привязать, и вызывает панику ещё до записи. Вместо этого вызовите `model.AttachTo(r, &post, "tags", "abc")`.
+
+Если вы уже используете `AttachMissing` в ветке разработки, вызывайте `model.AttachMissing(r, &post, tags...)` или `model.AttachMissingTo(r, &post, "tags", ids...)`. В вызове `model.AttachMissingWith(r, &post, links, "tags")` передавайте название последним аргументом.
+
+Передавайте название последним аргументом в вызовах `model.AttachWith(r, &post, links, "tags")`, `posts.AttachWith(links, "tags")` и `model.UpdateJoinRow(r, &post, tag.ID, values, "tags")`. Название можно опустить, если ключи map или аргумент `UpdateJoinRow` — модели, по которым однозначно определяется отношение. `Sync`, `SyncWith` и `Toggle` по-прежнему принимают название первым аргументом.
+
+### Необязательные имена столбцов, отношений и параметров маршрута
+
+Существующие вызовы `Latest`, `Oldest` и `FromRoute` продолжат работать. Если вы объявляете эти методы в интерфейсе или присваиваете их переменной с явно заданным типом функции, поменяйте тип последнего параметра с `string` на `...string`. То же относится к `model.FromRoute` и `model.Related`.
+
+Если у `User` только одно отношение к `Post`, вызов `model.Related[Post](&user, "posts")` можно сократить до [`model.Related[Post](&user)`](model-relationships.md#querying-related-models). Если подходят несколько отношений, оставьте название.
+
+### Необязательные значения по умолчанию для переменных окружения
+
+Существующие вызовы `env.String`, `env.Int` и `env.Bool` продолжат работать. Если вам подходит `""`, `0` или `false`, [значение по умолчанию можно не передавать](configuration.md#reading-environment-variables). Если вы объявляете эти методы в интерфейсе или явно задаёте тип функции, сделайте вариативным параметр, через который передаётся значение по умолчанию. Например, замените `String(string, string) string` на `String(string, ...string) string`.
+
+### Переименование метода валидации
+
+Замените `r.ValidateInInto(bag, &form, rules...)` на `r.ValidateIntoBag(bag, &form, rules...)`. Аргументы и поведение остались прежними.
+
+<a name="unreleased-behavioral-changes"></a>
+### Изменения поведения и необязательные правки
+
+<a name="tracking-loaded-relationships"></a>
+#### Встраивание `model.Model` для отслеживания загруженных отношений
+
+Встройте `model.Model` по значению в каждую модель из `models/`, включая `models.User`. Модели можно обновлять по одной. Поведение обычных структур не меняется. Миграция базы данных не нужна.
+
+Например, добавьте импорт `go.laravel.com/model` и встроенное поле в `models/post.go`. Сохраните существующие столбцы, отношения и теги:
+
+```go
+package models
+
+import "go.laravel.com/model"
+
+type Post struct {
+	model.Model
+
+	ID       int64  `json:"id"`
+	EditorID *int64 `json:"editor_id"`
+	Editor   *User  `json:"editor,omitzero" model:"belongs_to"`
+}
+```
+
+Если вы создаёте модели, указывая значения полей по порядку, перед встраиванием перейдите на литералы с именами полей. Например, замените `Post{1, nil, nil}` на `Post{ID: 1}`.
+
+**Что искать:** `LoadMissing`, `LoadManyMissing`, `Refresh`, `model.Is` и тесты, которые проверяют, какие отношения попадают в ответы JSON или Inertia.
+
+- Если вы проверяете `post.Editor == nil`, чтобы решить, нужно ли загрузить редактора, используйте [`!post.RelationLoaded("editor")`](model-relationships.md#checking-whether-a-relationship-is-loaded). Нулевой указатель в `post.Editor` может также означать, что запрос не нашёл редактора.
+- `LoadMissing` и `LoadManyMissing` пропускают отношения, по которым прошлый запрос ничего не нашёл, даже после изменения внешнего ключа. Если ваш код рассчитывал на повторный запрос, используйте `Load` или `LoadMany`. При повторной загрузке модели `Refresh` теперь заново запрашивает и эти отношения.
+- С тегом `json:"editor,omitzero"` и `web.JSON`, и Inertia по-прежнему пропускают поле редактора, если отношение не загружено. Если запрос не нашёл редактора, теперь они отправляют `"editor": null`. Обновите клиенты, чтобы они принимали `null`. Функция Go `json.Marshal` по-прежнему пропускает поле в обоих случаях.
+- [`model.Is`](models.md#comparing-models) теперь сравнивает и соединения, и первичные ключи. Если тест сравнивает запись из базы данных с `Post{ID: 1}`, сравните ID напрямую или загрузите обе модели через одно соединение.
+
+---
+
 <a name="v0-3-0"></a>
 ## v0.3.0
 
@@ -47,7 +155,7 @@ func renderError(r *web.Request, err error) *web.Response {
 
 #### Тип пользователя реализует `auth.Authenticatable`
 
-При аутентификации Laravel больше не ищет поля `ID`, `Password`, `RememberToken`, `Email` и `EmailVerifiedAt` по именам. Ваш тип пользователя теперь реализует `auth.Authenticatable`, а если приложение использует [подтверждение адреса электронной почты](verification.md) — ещё и `auth.MustVerifyEmail`. Компилятор проверяет наличие этих методов во всех местах кода, где выполняется вход пользователя. Если какого-то метода нет, сборка завершится ошибкой. Раньше это приводило к панике при первом входе. Исключение — `auth.RequireVerifiedEmail`. Он проверяет наличие `auth.MustVerifyEmail`, когда получает запрос от вошедшего пользователя, и вызывает панику, если тип пользователя не реализует этот интерфейс.
+При аутентификации Laravel больше не ищет поля `ID`, `Password`, `RememberToken`, `Email` и `EmailVerifiedAt` по именам. Ваш тип пользователя теперь реализует `auth.Authenticatable`, а если приложение использует [подтверждение адреса электронной почты](verification.md), — ещё и `auth.MustVerifyEmail`. Компилятор проверяет наличие этих методов во всех местах кода, где выполняется вход пользователя. Если какого-то метода нет, сборка завершится ошибкой. Раньше это приводило к панике при первом входе. Исключение — `auth.RequireVerifiedEmail`. Он проверяет наличие `auth.MustVerifyEmail`, когда получает запрос от вошедшего пользователя, и вызывает панику, если тип пользователя не реализует этот интерфейс.
 
 **Что искать:** тип пользователя, который передаётся в `auth.Session`, `auth.ModelUsers` и `laravel.Users`. Обычно это `models.User`.
 
@@ -93,6 +201,7 @@ Laravel также больше не распознаёт логическое �
 
 - **Fallback-маршруты обрабатывают только `GET` и `HEAD`.** Любой запрос с другим методом к неизвестному пути теперь получает `404`. Например, такой ответ вернётся при отправке формы на несуществующую страницу. Fallback-маршрут и его middleware не выполняются, поэтому `ValidateCSRFToken` больше не возвращает `403` на такие запросы. Для запросов с префиксом API ответ `404` приходит в формате JSON. Если fallback-маршрут должен принимать другие методы, например чтобы пересылать запросы в другое приложение, зарегистрируйте его через `route.Any("/{path...}", ..)`.
 - **Диски с путём монтирования обслуживаются обычными маршрутами.** Команда `route:list` теперь показывает каждый локальный диск с путём монтирования как `GET|HEAD|PUT /storage/{path...}` вместо fallback-маршрута с методом `ANY`. Имена маршрутов, например `storage.public`, остаются прежними.
+- **ULID теперь генерируются в нижнем регистре.** `str.ULID`, `factory.Faker.ULID` и автоматическая генерация ключей моделей с тегом `db:",ulid"` теперь выдают ULID в нижнем регистре вместо верхнего, например `01arz3ndektsv4rrffq69g5fav`. Существующие ключи в верхнем регистре по-прежнему проходят проверки `routing.ULID` и `rule.ULID`. Вызовы `model.Find`, `model.FromRoute` и `WhereEq` по-прежнему находят записи, если передать ключ в том виде, в котором он хранится, то есть в верхнем регистре. Обновите тесты и регулярные выражения, которые ожидают ULID в верхнем регистре. В существующих строках ключи остаются в верхнем регистре, а в новых записываются в нижнем. PostgreSQL и SQLite учитывают регистр при сравнении и сортировке текста, поэтому поиск по ключу в нижнем регистре не найдёт строку с тем же ключом в верхнем. Чтобы привести все ключи к нижнему регистру, запустите миграцию, которая меняет регистр и у ключей, и в столбцах, которые на них ссылаются. Примеры запросов: `UPDATE posts SET id = lower(id)` и `UPDATE comments SET post_id = lower(post_id)`. Если на эти столбцы действует ограничение внешнего ключа, удалите его перед обновлением и восстановите после.
 - **Уберите обход проверки CSRF у fallback-маршрута для веб-запросов (необязательно).** Если вы добавили `.Without(middleware.ValidateCSRFToken{})` к fallback-маршруту в `routes/web.go`, удалите этот вызов:
 
 ```go
@@ -337,8 +446,8 @@ err = redis.Manager(ctx).Remove("team:" + team.Slug)
 
 ---
 
-### Изменения в поведении и необязательные правки
+### Изменения поведения и необязательные правки
 
-- **Для закрепления чтения за основным узлом по умолчанию задано `true`.** Если запрос, консольная команда или job записывает данные через соединение с базой данных, у которой есть реплики для чтения, все дальнейшие операции чтения в рамках этого запроса, команды или job автоматически выполняются на основном узле. Если ваше приложение рассчитано на чтение без закрепления, задайте `DB_STICKY=false` (или `Sticky: config.NeverSticky` для именованного соединения `config.Connection`).
+- **Для закрепления чтения за основным узлом по умолчанию задано `true`.** Если запрос, консольная команда или job записывает данные через соединение с базой данных, у которой есть реплики для чтения, все дальнейшие операции чтения в рамках этого запроса, этой команды или этого job автоматически выполняются на основном узле. Если ваше приложение рассчитано на чтение без закрепления, задайте `DB_STICKY=false` (или `Sticky: config.NeverSticky` для именованного соединения `config.Connection`).
 - **Значение `"*"` делает доверенным только прокси, который передал запрос напрямую.** С настройкой `TRUSTED_PROXIES="*"` теперь доверенным считается только узел, от которого пришёл запрос (`RemoteAddr`). Доверие больше не распространяется на всю цепочку из `X-Forwarded-For`. Если перед приложением несколько прокси, укажите их IP-адреса или диапазоны CIDR явно.
 - **Правила прямо в вызовах `r.ValidateInto`, `r.ValidateInInto` и `r.QueryInto` (необязательно).** Теперь аргументы `rule.Field(...)` можно передавать непосредственно в `r.ValidateInto(&form, rules...)`, `r.ValidateInInto(bag, &form, rules...)` и `r.QueryInto(&q, rules...)`. Так можно передавать в правила валидации данные, загруженные в обработчике, без одноразовых структур форм с неэкспортируемыми полями.

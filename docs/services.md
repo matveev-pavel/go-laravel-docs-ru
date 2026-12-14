@@ -113,7 +113,7 @@ type Services struct {
 func New(env *config.Env, app *laravel.App) Services {
 	return Services{
 		Billing: billing.NewClient(
-			env.String("STRIPE_KEY", ""),
+			env.String("STRIPE_KEY"),
 			env.String("BILLING_CURRENCY", "usd"),
 		),
 	}
@@ -127,7 +127,7 @@ func From(ctx context.Context) *Services {
 Если в переменной окружения окажется недопустимое значение, например текст там, где `env.Int` ожидает число, Laravel прервёт запуск и сообщит, в чём проблема. О том, как читать из `env` переменные с указанием типа, рассказано в разделе [о собственных настройках](configuration.md#your-own-settings) руководства по конфигурации.
 
 > [!NOTE]
-> Для секретов вроде `STRIPE_KEY` задавайте в `services.New` пустую строку по умолчанию. Возвращайте ошибку при обращении к клиенту без ключа. Laravel создаёт сервисы для каждой консольной команды. Если прервать инициализацию в `services.New`, сразу после клонирования репозитория не удастся выполнить команды вроде `laravel key:generate`, потому что файла `.env` ещё нет.
+> В `services.New` читайте секреты через `env.String`. Возвращайте ошибку при обращении к клиенту без ключа. Laravel создаёт сервисы для каждой консольной команды. Если прервать инициализацию в `services.New`, сразу после клонирования репозитория не удастся выполнить команды вроде `laravel key:generate`, потому что файла `.env` ещё нет.
 
 <a name="depending-on-other-services"></a>
 ### Зависимости между сервисами
@@ -137,10 +137,10 @@ func From(ctx context.Context) *Services {
 ```go
 // services/services.go
 func New(env *config.Env, app *laravel.App) Services {
-	taxCalculator := tax.NewCalculator(env.String("TAX_API_KEY", ""))
+	taxCalculator := tax.NewCalculator(env.String("TAX_API_KEY"))
 
 	billingClient := billing.NewClient(
-		env.String("STRIPE_KEY", ""),
+		env.String("STRIPE_KEY"),
 		env.String("BILLING_CURRENCY", "usd"),
 		taxCalculator,
 	)
@@ -189,10 +189,10 @@ type Services struct {
 func New(env *config.Env, app *laravel.App) Services {
 	return Services{
 		Billing: billing.NewClient(
-			env.String("STRIPE_KEY", ""),
+			env.String("STRIPE_KEY"),
 			env.String("BILLING_CURRENCY", "usd"),
 		),
-		Geocoder: geo.NewMapbox(env.String("MAPBOX_TOKEN", "")),
+		Geocoder: geo.NewMapbox(env.String("MAPBOX_TOKEN")),
 	}
 }
 ```
@@ -211,7 +211,7 @@ type Services struct {
 func New(env *config.Env, app *laravel.App) Services {
 	return Services{
 		GitHub: httpclient.BaseURL("https://api.github.com").
-			Token(env.String("GITHUB_TOKEN", "")).
+			Token(env.String("GITHUB_TOKEN")).
 			AcceptJSON().
 			EnsureSuccessful(),
 	}

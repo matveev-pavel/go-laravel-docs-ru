@@ -138,7 +138,7 @@ func configure(cfg *config.Config, env *config.Env) {
 <a name="defining-your-own-mailers"></a>
 ### Регистрация собственных mailer
 
-Если встроенных mailer недостаточно, например нужен второй аккаунт Resend для маркетинговых писем, зарегистрируйте новый mailer в функции `Register` в настройках приложения (файл `bootstrap/app.go`). Укажите имя, под которым будете его использовать. Когда код читает учётные данные из `app.Env()`, в тестах учитываются `.env.testing` и `laraveltest.Env`:
+Если встроенных mailer недостаточно (например, нужен второй аккаунт Resend для маркетинговых писем), зарегистрируйте новый mailer в функции `Register` в настройках приложения (файл `bootstrap/app.go`). Укажите имя, под которым будете его использовать. Когда код читает учётные данные из `app.Env()`, в тестах учитываются `.env.testing` и `laraveltest.Env`:
 
 ```go
 // bootstrap/app.go
@@ -146,7 +146,7 @@ func Options() laravel.Options {
 	return laravel.Options{
 		Register: func(app *laravel.Registrar) error {
 			app.Mailer("marketing", &resend.Transport{
-				Key: app.Env().String("RESEND_MARKETING_KEY", ""),
+				Key: app.Env().String("RESEND_MARKETING_KEY"),
 			})
 
 			return nil
@@ -436,7 +436,7 @@ import (
 )
 
 func OrderShipped(r *web.Request) *web.Response {
-	order, err := model.FromRoute[models.Order](r, "order")
+	order, err := model.FromRoute[models.Order](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -468,7 +468,7 @@ import (
 )
 
 func Ship(r *web.Request) *web.Response {
-	order, err := model.FromRoute[models.Order](r, "order")
+	order, err := model.FromRoute[models.Order](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -484,7 +484,7 @@ func Ship(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return web.RedirectRoute("orders.show", "order", order.ID)
+	return web.RedirectRoute("orders.show", &order)
 }
 ```
 
@@ -492,7 +492,7 @@ func Ship(r *web.Request) *web.Response {
 
 Оба метода формируют и проверяют письмо, прежде чем вернуть управление. Если представление не удалось обработать, адрес недействителен или получатель не указан, метод вернёт ошибку в месте вызова, прежде чем что-либо попадёт к почтовому провайдеру:
 
-- **`Queue`** ставит готовое письмо в [queue](#queueing-mail) и сразу возвращает управление. Письмо доставляет queue worker. Повторные попытки возможны даже после сбоя или deploy.
+- **`Queue`** ставит готовое письмо в [queue](#queueing-mail) и сразу возвращает управление. Письмо доставляет queue worker. Повторные попытки не теряются при аварийном завершении и deploy.
 - **`Send`** отправляет письмо сразу и ждёт ответа провайдера. Если провайдер отклонит письмо, метод вернёт его ошибку. Laravel не повторяет отправку при сбое, поэтому используйте `Send` в команде или в job, который сам повторяет попытки:
 
 ```go
@@ -603,10 +603,10 @@ r.Background(func(ctx context.Context) error {
 	return mail.To(customer).Send(ctx, mails.OrderShipped{Order: order})
 })
 
-return web.RedirectRoute("orders.show", "order", order.ID)
+return web.RedirectRoute("orders.show", &order)
 ```
 
-Если фоновая отправка запущена внутри [транзакции](database.md#transactions), она начнётся только после commit. При откате отправка отменяется. Laravel сообщает об ошибках отправки, а сервер при остановке ждёт, пока завершатся все фоновые отправки. Фоновая работа нигде не сохраняется, поэтому после ошибки повторной попытки не будет, а при аварийном завершении письмо потеряется. Для писем, которые обязательно должны дойти, используйте [`Queue`](#queueing-mail).
+Если фоновая отправка запущена внутри [транзакции](database.md#transactions), она начнётся только после commit. При откате отправка отменяется. Laravel сообщает об ошибках отправки, а сервер при остановке ждёт, пока завершатся все фоновые отправки. Однако фоновая работа нигде не сохраняется, поэтому после ошибки повторной попытки не будет, а при аварийном завершении письмо потеряется. Для писем, которые обязательно должны дойти, используйте [`Queue`](#queueing-mail).
 
 > [!NOTE]
 > Метод `Queue` автоматически ждёт commit активной [транзакции базы данных](database.md#transactions), прежде чем отправить job. Метод `Send` отправляет письмо сразу. Если вы вызываете `Send` внутри транзакции, оберните вызов в [`db.AfterCommit`](database.md#after-commit-work).
@@ -761,7 +761,7 @@ func Options() laravel.Options {
 	return laravel.Options{
 		Register: func(app *laravel.Registrar) error {
 			app.Mailer("postmark", mails.Postmark{
-				Token: app.Env().String("POSTMARK_TOKEN", ""),
+				Token: app.Env().String("POSTMARK_TOKEN"),
 			})
 
 			return nil

@@ -57,7 +57,7 @@ Telnyx нужно знать, с какого номера отправлять 
 func configure(cfg *config.Config, env *config.Env) {
 	cfg.SMS.Senders = map[string]config.Telnyx{
 		"alerts": {
-			Key:                env.String("TELNYX_ALERTS_KEY", ""),
+			Key:                env.String("TELNYX_ALERTS_KEY"),
 			MessagingProfileID: "40017f8e-49bd-4f6a-a7a2-9c1b5d7a2f61",
 			From:               "+15555550150",
 		},
@@ -92,7 +92,7 @@ import (
 )
 
 func Ship(r *web.Request) *web.Response {
-	order, err := model.FromRoute[models.Order](r, "order")
+	order, err := model.FromRoute[models.Order](r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -121,7 +121,7 @@ func Ship(r *web.Request) *web.Response {
 err := sms.To("+15555550123").From("+15555550199").Send(r, "Your order shipped.")
 ```
 
-Laravel проверяет номер получателя и текст сообщения перед обращением к Telnyx, поэтому при неверном номере или пустом сообщении `Send` сразу возвращает ошибку. Длинные сообщения автоматически не обрезаются. Telnyx разбивает их на сегменты и берёт плату за каждый сегмент (до 160 символов из алфавита GSM или до 70, если в тексте есть эмодзи или символы вне этого алфавита). Поэтому пишите короткие оповещения и используйте короткие коды подтверждения.
+Laravel проверяет номер получателя и текст сообщения перед обращением к Telnyx, поэтому при неверном номере или пустом сообщении `Send` сразу возвращает ошибку. Длинные сообщения автоматически не обрезаются. Telnyx разбивает их на сегменты и берёт плату за каждый сегмент (до 160 символов из алфавита GSM или до 70, если в тексте есть эмодзи или символы вне этого алфавита). Поэтому пишите оповещения и сообщения с кодами подтверждения коротко.
 
 <a name="phone-numbers"></a>
 ### Номера телефонов
