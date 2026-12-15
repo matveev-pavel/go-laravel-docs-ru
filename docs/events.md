@@ -187,6 +187,14 @@ func PlaceOrder(ctx context.Context, customer models.User, total int64) (models.
 
 `Dispatch` выполняет listener события по очереди и возвращает управление, когда все они закончат работу. Обработчик вызывает `PlaceOrder` с `r`, который реализует `context.Context`. [Команда](console.md) или job передаёт полученный `ctx`.
 
+Если загружать позиции заказа нужно только для listener этого события, с помощью `event.HasListeners` можно пропустить запрос, когда ни один listener не зарегистрирован:
+
+```go
+if event.HasListeners[events.OrderPlaced](ctx) {
+	// Load the line items...
+}
+```
+
 <a name="failures"></a>
 ### Ошибки
 

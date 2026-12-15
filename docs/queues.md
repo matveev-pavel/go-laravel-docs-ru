@@ -1701,7 +1701,7 @@ client.Attempt(jobs.ProcessPodcast{PodcastID: podcast.ID}).
 <a name="testing-batches"></a>
 ### Тестирование batch
 
-[Fake для queue](#faking-the-queue) перехватывает отправленные batch без записи в таблицы для batch и без выполнения входящих job. Проверяйте отправленные batch через `AssertBatched`:
+[Fake для queue](#faking-the-queue) перехватывает отправленные batch без записи в таблицы для batch и без выполнения их job. Проверяйте отправленные batch через `AssertBatched`:
 
 ```go
 queued := queuetest.New(client)
@@ -1721,7 +1721,20 @@ queued.AssertBatched(func(batch queue.Batched) bool {
 
 В функции проверки также можно посмотреть callback `Then`, `Catch` и `Finally` для batch, а ещё `AllowFailures`. Вызовите `queued.AssertBatchCount(n)`, чтобы проверить количество отправленных batch, или `queued.AssertNothingBatched()`, чтобы убедиться, что ни один batch не был отправлен.
 
-Fake не запускает callback для batch. Чтобы проверить callback, можно вызвать его метод напрямую с `client.Context()` и создать `*queue.Batch`, если метод его принимает:
+Чтобы проверить job в batch без обращения к элементам `batch.Jobs` по индексу и ручного обхода цепочек, используйте `AssertBatchedJob` или `AssertBatchedJobTimes`. Эти assertion ищут job во всех отправленных batch и разворачивают цепочки внутри них:
+
+```go
+queued.AssertBatchedJob[jobs.ImportCsv]()
+queued.AssertBatchedJobTimes[jobs.ImportCsv](3)
+
+queued.AssertBatchedJob(func(job jobs.ImportCsv) bool {
+	return job.From == 1 && job.To == 100
+})
+```
+
+Вызов `BatchedJobs[T]()` возвращает все job указанного типа из batch в порядке отправки.
+
+Fake не запускает callback для batch. Чтобы проверить callback, можно вызвать его метод напрямую с `client.Context()`, передав созданный `*queue.Batch`, если метод его принимает:
 
 ```go
 batch := &queue.Batch{TotalJobs: 3}

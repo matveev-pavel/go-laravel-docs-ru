@@ -5,6 +5,7 @@
     - [Публичный диск](#the-public-disk)
     - [Laravel Cloud Object Storage](#laravel-cloud-object-storage)
     - [S3-совместимые диски](#s3-compatible-disks)
+        - [Тайм-ауты](#s3-timeouts)
         - [Учётные данные AWS](#aws-credentials)
     - [Диски с резервным источником чтения](#read-through-disks)
 - [Получение экземпляров дисков](#obtaining-disk-instances)
@@ -148,6 +149,22 @@ cfg.Filesystems.Disks["documents"] = config.S3Disk{
 	},
 }
 ```
+
+<a name="s3-timeouts"></a>
+#### Тайм-ауты
+
+По умолчанию на установление TCP-соединения для диска S3 отводится до 30 секунд. Тайм-аута запроса по умолчанию нет. Чтобы изменить эти лимиты, задайте `ConnectTimeout` и `Timeout` в `config.S3Disk`:
+
+```go
+cfg.Filesystems.Disks["documents"] = config.S3Disk{
+	Bucket:         "acme-documents",
+	Region:         "eu-west-1",
+	ConnectTimeout: 5 * time.Second,
+	Timeout:        30 * time.Second,
+}
+```
+
+`Timeout` действует для каждого запроса и включает время отправки файла. При загрузке файла по частям тайм-аут отсчитывается отдельно для каждой части. При скачивании тайм-аут действует только до получения заголовков ответа от S3, поэтому на чтение файла можно потратить больше времени.
 
 <a name="aws-credentials"></a>
 #### Учётные данные AWS
