@@ -482,14 +482,14 @@ func Show(r *web.Request) *web.Response {
 return web.File(fmt.Sprintf("storage/avatars/%d", id)).WithHeader("Content-Type", "image/png")
 ```
 
-Если вы создали на диске временный файл только для этого ответа, например для разового экспорта, зарегистрируйте через `r.OnFinish` функцию, которая удалит файл. Laravel вызовет её после отправки ответа:
+Если вы создали на диске временный файл только для этого ответа, например для разового экспорта, зарегистрируйте через `r.AfterResponse` функцию, которая удалит файл. Laravel вызовет её после отправки ответа:
 
 ```go
 path := "storage/exports/tmp-users.csv"
 
 // Write the export...
 
-r.OnFinish(func() { os.Remove(path) })
+r.AfterResponse(func() { os.Remove(path) })
 
 return web.Download(path, "users.csv")
 ```

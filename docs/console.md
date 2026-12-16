@@ -12,6 +12,7 @@
 - [Интерактивный ввод](#prompting-for-input)
     - [Валидация ответов](#validating-answers)
     - [Меню](#menus)
+    - [Поиск вариантов](#searching)
     - [Подсказки при вводе и многострочные ответы](#suggestions-and-multiline-answers)
     - [Запуск без участия пользователя](#running-unattended)
 - [Отображение хода выполнения](#showing-progress)
@@ -534,6 +535,47 @@ env, err := c.Select(ctx, "Which environment?", []console.Item[Environment]{
 
 `c.MultiSelect` работает так же, но позволяет выбрать несколько вариантов и возвращает их значения. В настройках по умолчанию и функциях валидации используются только значения элементов, например `Staging`.
 
+<a name="searching"></a>
+### Поиск вариантов
+
+Меню с поиском фильтрует варианты, которые уже загружены в память. Чтобы выбрать одного пользователя из тысяч, пришлось бы сначала загрузить всех. Метод `c.Search` запрашивает варианты по мере ввода. Laravel вызывает вашу функцию с текущей строкой поиска (при открытии поля поиска это пустая строка) и показывает список возвращённых элементов `console.Item`. Как и `c.Select`, метод `c.Search` возвращает `Value` выбранного элемента.
+
+```go
+userID, err := c.Search(ctx, "Which user?", func(ctx context.Context, query string) ([]console.Item[int64], error) {
+	users, err := model.Query[models.User]().
+		WhereContains("name", query).
+		Limit(10).
+		Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	items := make([]console.Item[int64], len(users))
+	for i, user := range users {
+		items[i] = console.Item[int64]{Value: user.ID, Label: user.Name, Hint: user.Email}
+	}
+
+	return items, nil
+}, console.Placeholder("Search by name..."))
+```
+
+Laravel дожидается завершения каждого поиска, прежде чем обновить меню. Ограничьте число результатов и следите, чтобы запрос выполнялся быстро. Если функция поиска возвращает ошибку, `c.Search` закрывает меню и возвращает эту ошибку. Чтобы подсказать пользователю, что вводить, можно передать `console.Hint`. Чтобы проверить выбранное значение, прежде чем принять ответ, передайте `console.Validate`.
+
+```go
+userID, err := c.Search(ctx, "Which user?", findUsers,
+	console.Hint("Search by name or email."),
+	console.Validate(func(id int64) error {
+		if id == 1 {
+			return errors.New("That user is protected.")
+		}
+
+		return nil
+	}),
+)
+```
+
+Интерактивный поиск не принимает `console.Default`, поэтому при [запуске без участия пользователя](#running-unattended) запрос на ввод завершится ошибкой. Предусмотрите передачу значения через опцию или позиционный аргумент и запрашивайте его только тогда, когда оно не указано.
+
 <a name="suggestions-and-multiline-answers"></a>
 ### Подсказки при вводе и многострочные ответы
 
@@ -909,7 +951,16 @@ client.Command("user:create",
 ).AssertSuccessful()
 ```
 
-Для `MultiChoice` перечислите варианты через запятую (например, `"admin, editor"`). Для `Select` или `MultiSelect` передайте подписи вариантов (например, `"Staging"`). Для многострочного ответа соедините строки через `\n`. Тест завершится ошибкой, если очередной ответ относится к другому вопросу или если команда так и не задаст вопрос, на который вы ответили. Если ответы не переданы, для каждого вопроса используется значение по умолчанию, как с `-n`.
+Для `MultiChoice` перечислите варианты через запятую (например, `"admin, editor"`). Для `Select` или `MultiSelect` передайте подписи вариантов (например, `"Staging"`). Для многострочного ответа соедините строки через `\n`. Для интерактивного ввода через `c.Search` передайте `laraveltest.AnswerSearch`. Укажите строку поиска и подпись нужного результата или его позицию в списке, считая с единицы.
+
+```go
+client.Command("users:ban",
+	laraveltest.AnswerSearch("Which user?", "tay", "Taylor Otwell"),
+	laraveltest.Answer("Ban this user?", "yes"),
+).AssertSuccessful()
+```
+
+Тест завершится ошибкой, если очередной ответ относится к другому вопросу или если команда так и не задаст вопрос, на который вы ответили. Если ответы не переданы, для каждого вопроса используется значение по умолчанию, как с `-n`.
 
 Чтобы проверить перехват сигналов, имитируйте отправку сигнала с помощью `laraveltest.Signal`.
 

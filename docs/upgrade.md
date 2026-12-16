@@ -79,6 +79,10 @@
 
 Замените `r.ValidateInInto(bag, &form, rules...)` на `r.ValidateIntoBag(bag, &form, rules...)`. Аргументы и поведение остались прежними.
 
+### Переименование метода очистки при завершении запроса
+
+Для быстрой очистки после отправки HTTP-ответа замените `r.OnFinish(fn)` на [`r.AfterResponse(fn)`](context.md#running-work-after-the-response). Используйте [`laravel.OnFinish`](context.md#finish-callbacks) или `laravel.OnFinishFor`, если callback завершения должен получать контекст и выполняться до отправки ответа или при завершении команд, job и задач по расписанию.
+
 <a name="unreleased-behavioral-changes"></a>
 ### Изменения поведения и необязательные правки
 

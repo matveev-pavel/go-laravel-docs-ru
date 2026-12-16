@@ -12,6 +12,7 @@
     - [Привязка существующих аккаунтов](#linking-existing-accounts)
     - [Если пользователь отменил вход](#when-the-user-cancels)
     - [Области доступа и необязательные параметры](#access-scopes-and-optional-parameters)
+    - [Динамические учётные данные клиента](#dynamic-client-credentials)
 - [Получение данных пользователя](#retrieving-user-details)
     - [Вход только для пользователей вашей организации](#restricting-logins-to-your-organization)
 - [Добавление провайдеров](#adding-providers)
@@ -360,6 +361,30 @@ return social.RedirectWith(r, social.Google, social.Options{
 
 Не указывайте `state`, `scope` и `redirect_uri` в `Params`. При входе через провайдера Laravel задаёт их сам, а при передаче любого из них `RedirectWith` вызывает панику. Области доступа запрашивайте через `Scopes`.
 
+<a name="dynamic-client-credentials"></a>
+### Динамические учётные данные клиента
+
+По умолчанию Laravel читает учётные данные OAuth для каждого провайдера из файла `.env`. Если каждая команда в вашем приложении хранит настройки своего OAuth-клиента в базе данных, учётные данные можно загружать во время выполнения. Передайте `config.OAuthClient` этой команды и в `social.RedirectWith`, и в `social.UserWith`:
+
+```go
+options := social.Options{Client: &config.OAuthClient{
+	ClientID:     team.GoogleClientID,
+	ClientSecret: team.GoogleClientSecret,
+	RedirectURI:  fmt.Sprintf("/auth/google/callback?team=%d", team.ID),
+}}
+
+// Redirect...
+return social.RedirectWith(r, social.Google, options)
+
+// Callback...
+profile, err := social.UserWith(r, social.Google, options)
+if err != nil {
+	return web.Fail(err)
+}
+```
+
+Если вы передаёте `Client`, то ID клиента, секрет и URI перенаправления для этого провайдера можно не задавать в `.env`. Зарегистрируйте у провайдера OAuth каждый URL для callback вместе со строкой запроса.
+
 <a name="retrieving-user-details"></a>
 ## Получение данных пользователя
 
@@ -467,7 +492,7 @@ GITLAB_CLIENT_SECRET=
 
 Функция `social.UserInfo` получает сведения о пользователе через стандартные endpoint OpenID Connect. Их поддерживают, например, GitLab, Okta, Keycloak и Auth0. Функция сопоставляет `sub` с `ID`, `preferred_username` с `Nickname`, `picture` с `Avatar`, а `name`, `email` и `email_verified` с соответствующими полями `social.Profile`. Все поля, которые возвращает endpoint, доступны и в `Raw` (например, `groups` у GitLab). Добавьте `"openid"` в `Scopes`, чтобы провайдер вернул стандартные утверждения OpenID Connect.
 
-Если у провайдера пустое значение `ClientID`, его маршруты возвращают ответ `404`. Чтобы запросить дополнительные области доступа для одной попытки входа, передайте их в [`social.RedirectWith`](#access-scopes-and-optional-parameters).
+Если у провайдера пустое значение `ClientID`, его маршруты возвращают ответ `404`, если только вы не передадите [динамические учётные данные клиента](#dynamic-client-credentials). Чтобы запросить дополнительные области доступа для одной попытки входа, передайте их в [`social.RedirectWith`](#access-scopes-and-optional-parameters).
 
 Если вы распространяете провайдера в составе [пакета](packages.md), зарегистрируйте его в методе пакета `Register` вызовом `app.SocialProvider("gitlab", provider)`. Провайдеры, зарегистрированные в функции `Register` вашего приложения, имеют приоритет над провайдерами из пакетов и встроенными провайдерами Laravel `google`, `github` и `microsoft`.
 

@@ -22,6 +22,7 @@
 - [Транзакции](#transactions)
     - [Обработка взаимных блокировок](#handling-deadlocks)
     - [Работа после commit](#after-commit-work)
+    - [Отслеживание результата транзакции](#observing-a-transaction)
     - [Ручное управление транзакцией](#managing-a-transaction-yourself)
     - [Одновременная работа внутри транзакции](#concurrent-work-in-a-transaction)
 - [Работа с несколькими базами данных](#using-more-than-one-database)
@@ -808,6 +809,63 @@ err := db.Transaction(ctx, func(ctx context.Context) error {
 Если отложенная функция завершается ошибкой, данные уже прошли commit и вызывающему коду нечего откатывать. `Transaction` [сообщает](errors.md#reporting-and-carrying-on) об ошибке как о `*db.AfterCommitError` и возвращает `nil`. Отложенные функции, которые идут после завершившейся ошибкой, не выполняются.
 
 Отложенные функции хранятся в памяти. Если процесс остановится до их выполнения, они пропадут. Чтобы последующая работа сохранилась, [отправьте job в queue](queues.md#jobs-and-database-transactions). Если отправить job или [события](events.md#database-transactions) с контекстом транзакции, они автоматически дождутся commit.
+
+<a name="observing-a-transaction"></a>
+### Отслеживание результата транзакции
+
+Иногда нужно узнать, прошла ли транзакция commit или откатилась. Это может понадобиться для сбора метрик или записи в журнал аудита. Вызовите `db.ObserveTransaction(ctx)` внутри транзакции. Вы получите `*db.TransactionObserver`, с помощью которого можно дождаться результата транзакции в [фоновой работе](tasks.md#background-work). Передайте `db.Outside(ctx)` в `laravel.Background`, чтобы фоновая горутина запустилась сразу, не дожидаясь commit.
+
+```go
+// orders/metrics.go
+package orders
+
+import (
+	"context"
+	"log/slog"
+
+	laravel "go.laravel.com"
+	"go.laravel.com/db"
+)
+
+func TrackOrderOutcome(ctx context.Context, orderID int64) {
+	observer, ok := db.ObserveTransaction(ctx)
+	if !ok {
+		return
+	}
+
+	laravel.Background(db.Outside(ctx), func(ctx context.Context) error {
+		outcome, err := observer.Wait(ctx)
+		if err != nil {
+			return err
+		}
+
+		switch outcome {
+		case db.TransactionCommitted:
+			slog.InfoContext(ctx, "Order committed", "order_id", orderID)
+		case db.TransactionRolledBack:
+			slog.WarnContext(ctx, "Order rolled back", "order_id", orderID)
+		case db.TransactionUnknown:
+			slog.WarnContext(ctx, "Order outcome unknown", "order_id", orderID)
+		}
+
+		return nil
+	})
+}
+```
+
+`db.ObserveTransaction(ctx)` возвращает `(nil, false)` вне транзакции. Если вы [управляете транзакцией вручную](#managing-a-transaction-yourself), вызовите `tx.Observe()` напрямую.
+
+`observer.Wait(ctx)` блокирует выполнение до завершения транзакции и возврата её соединения в пул либо до отмены контекста `ctx`. Этот метод возвращает `db.TransactionCommitted` при commit самой внешней транзакции, `db.TransactionRolledBack` при её откате и `db.TransactionUnknown`, если соединение оборвалось до того, как база данных ответила на `COMMIT`. Не вызывайте `observer.Wait` внутри транзакции, которую отслеживаете. Она не может завершиться, пока выполняется её callback.
+
+Чтобы без ожидания проверить, завершилась ли транзакция, вызовите `observer.Outcome()`.
+
+```go
+if outcome, ok := observer.Outcome(); ok {
+	// The transaction has already finished...
+}
+```
+
+В операторе select можно также использовать канал `observer.Done()`. Он закрывается, когда транзакция завершается и её соединение возвращается в пул.
 
 <a name="managing-a-transaction-yourself"></a>
 ### Ручное управление транзакцией

@@ -18,6 +18,7 @@
     - [Транзакции базы данных](#jobs-and-database-transactions)
     - [Синхронная отправка](#synchronous-dispatching)
     - [Массовая отправка job](#dispatching-jobs-in-bulk)
+    - [Уникальные job](#unique-jobs)
     - [Job с debounce](#debounced-jobs)
 - [Повторы и тайм-ауты](#job-options)
     - [Ограничение числа ошибок](#limiting-errors)
@@ -522,6 +523,59 @@ if _, err := queue.OnQueue("notifications").Bulk(r, notify); err != nil {
 
 `Bulk` возвращает ID job в том же порядке. Если отправка прервётся на середине, часть job уже может оказаться в queue. Если нужно отслеживать группу job как одно целое или вызывать callback после завершения всех job, используйте [batch](#job-batches).
 
+<a name="unique-jobs"></a>
+### Уникальные job
+
+Иногда нужно, чтобы в queue одновременно находился только один экземпляр job. Задайте `Unique: true` в `JobOptions`, чтобы Laravel не принимал повторные отправки, пока уже отправленный экземпляр ждёт запуска или выполняется:
+
+```go
+type UpdateSearchIndex struct{}
+
+func (UpdateSearchIndex) JobOptions() queue.Options {
+	return queue.Options{Unique: true}
+}
+
+func (UpdateSearchIndex) Handle(ctx context.Context) error {
+	// Update the search index...
+
+	return nil
+}
+```
+
+Пока `UpdateSearchIndex` ждёт в queue или выполняется, Laravel молча игнорирует повторные отправки независимо от соединения и queue. Блокировка снимается автоматически, когда job завершает работу или окончательно завершается ошибкой.
+
+> [!WARNING]
+> Уникальные job используют [атомарные блокировки в cache](cache.md#atomic-locks). У всех процессов, отправляющих job, и у всех worker должно быть общее хранилище cache по умолчанию, например `database` или `redis`.
+
+<a name="unique-id-and-lock-duration"></a>
+#### Уникальный ID и время действия блокировки
+
+По умолчанию уникальность определяется только типом job. Чтобы job для разных записей могли выполняться одновременно, например при обновлении поисковых индексов разных товаров, определите метод `UniqueID() string`. Чтобы ограничить время действия блокировки, можно задать `UniqueFor` вместо `Unique`:
+
+```go
+type UpdateSearchIndex struct {
+	ProductID int64
+}
+
+func (UpdateSearchIndex) JobOptions() queue.Options {
+	return queue.Options{UniqueFor: time.Hour}
+}
+
+func (j UpdateSearchIndex) UniqueID() string {
+	return strconv.FormatInt(j.ProductID, 10)
+}
+
+func (j UpdateSearchIndex) Handle(ctx context.Context) error {
+	// Update the product's search index...
+
+	return nil
+}
+```
+
+С опцией `UniqueFor: time.Hour` Laravel игнорирует повторные отправки для одного и того же товара до успешного выполнения job, его окончательного завершения с ошибкой или истечения часа. Задержки и повторы входят в этот час. Ограничение времени действия блокировки также не даёт потерянному или удалённому при очистке job удерживать её бессрочно.
+
+В [цепочке](#job-chains) блокировка текущего job снимается до отправки следующего. Если блокировка для следующего job уже захвачена, оставшаяся часть цепочки пропускается. Для job в [batch](#job-batches) и при прямых вызовах `DispatchSync` уникальность не проверяется. Чтобы сохранить *последний* отправленный job вместо первого, используйте [job с debounce](#debounced-jobs).
+
 <a name="debounced-jobs"></a>
 ### Job с debounce
 
@@ -583,6 +637,7 @@ func (ProcessPodcast) JobOptions() queue.Options {
 | `Timeout` | Максимальная длительность одной попытки | 60 секунд |
 | `RetryFor` | Время с момента отправки, в течение которого можно повторять job. Заменяет `Tries` | Без ограничения |
 | `MaxErrors` | Максимальное число неудачных попыток до [прекращения повторов](#limiting-errors) | Определяется опцией `Tries` |
+| `Unique`, `UniqueFor` | Игнорируют повторные отправки [уникальных job](#unique-jobs) | Повторные отправки принимаются |
 | `DebounceFor`, `MaxWait` | Интервал дедупликации для [job с debounce](#debounced-jobs) | Без debounce |
 | `FailWhenMissingModels` | Завершает job ошибкой, если [строка модели отсутствует](#models-in-jobs) | Удаляет job |
 
@@ -1289,6 +1344,8 @@ laravel queue:retry 01a1cd68-56b9-7d71-b378-e1ee2d238aa1
 laravel queue:retry all
 ```
 
+При повторе [уникального job](#unique-jobs) Laravel заново захватывает блокировку. Если её уже удерживает другой отправленный job, команда `queue:retry` оставляет запись в таблице, чтобы job можно было повторить позже.
+
 Чтобы удалить один job, завершившийся ошибкой, передайте его ID команде `queue:forget`. Чтобы очистить всю таблицу, выполните `queue:flush`. С опцией `--hours=48` команда удалит только job, завершившиеся ошибкой больше 48 часов назад. Можно [запланировать](scheduling.md) запуск `queue:flush`, чтобы таблица не разрасталась:
 
 ```shell
@@ -1622,7 +1679,7 @@ func TestUploadingAPodcastQueuesItForProcessing(t *testing.T) {
 
 Функция проверки получает `queuetest.Job`. В поле `Job` содержится сам job, рядом с ним — поля `ID`, `Connection`, `Queue` и `Delay`. В `Connection` указано соединение, запрошенное при отправке. Поле `Delay` имеет тип `time.Duration`, поэтому его можно сравнивать напрямую (`job.Delay == 10*time.Minute`). Для проверок также есть `AssertNotPushed[T]()`, который принимает ту же необязательную функцию проверки, и `AssertNothingPushed()`. Метод `Pushed[T]()` возвращает записанные job указанного типа.
 
-Fake учитывает транзакции базы данных и записывает job только после commit. Он также сохраняет и считывает каждый job так же, как это делает queue. Если queue не сможет сохранить job, тест сразу завершится ошибкой.
+Fake учитывает транзакции базы данных и записывает job только после commit. Он отслеживает [уникальные job](#unique-jobs), не захватывая блокировки в cache приложения, а также сохраняет и считывает каждый job так же, как это делает queue. Если queue не сможет сохранить job, тест сразу завершится ошибкой.
 
 Чтобы включить fake только для конкретных типов job или для всех, кроме указанных, передайте `queuetest.Only` или `queuetest.Except` со значением каждого нужного типа. Все job, на которые fake не распространяется, отправляются как обычно:
 
