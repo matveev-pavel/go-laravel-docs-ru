@@ -6,8 +6,8 @@
 
 ---
 
-<a name="unreleased"></a>
-## Невыпущенные изменения
+<a name="v0-4-0"></a>
+## v0.4.0
 
 ### Переименованные методы и функции для работы с отношениями
 
@@ -83,7 +83,7 @@
 
 Для быстрой очистки после отправки HTTP-ответа замените `r.OnFinish(fn)` на [`r.AfterResponse(fn)`](context.md#running-work-after-the-response). Используйте [`laravel.OnFinish`](context.md#finish-callbacks) или `laravel.OnFinishFor`, если callback завершения должен получать контекст и выполняться до отправки ответа или при завершении команд, job и задач по расписанию.
 
-<a name="unreleased-behavioral-changes"></a>
+<a name="v0-4-0-behavioral-changes"></a>
 ### Изменения поведения и необязательные правки
 
 <a name="tracking-loaded-relationships"></a>

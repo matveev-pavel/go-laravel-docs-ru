@@ -13,6 +13,7 @@
     - [Обслуживание нескольких приложений](#serving-multiple-applications)
 - [Запуск сервера](#running-the-server)
     - [Отладка](#debugging)
+    - [Middleware](#middleware)
 - [Production](#production)
 
 <a name="introduction"></a>
@@ -231,6 +232,45 @@ laravel reverb:start --debug
 ```
 
 С опцией `--debug` Reverb выводит сведения об открытии и закрытии соединений, подписках на каналы и отписках, сообщениях whisper, опубликованных событиях и числе получателей каждого из них, а также об ошибках протокола.
+
+<a name="middleware"></a>
+### Middleware
+
+Команда `reverb:start` запускает собственный HTTP-сервер, поэтому [middleware](middleware.md) вашего приложения автоматически не применяются к запросам Reverb. Чтобы Reverb применял middleware, добавьте их в `m.Reverb` в `bootstrap/app.go`. Это поле принимает те же middleware, что и `m.Global`, поэтому их можно использовать и в приложении, и в Reverb.
+
+Например, если Reverb работает за обратным прокси, который добавляет секретный заголовок, можно отклонять запросы, поступившие в обход прокси:
+
+```go
+import (
+	"net/http"
+	"os"
+
+	"go.laravel.com/web"
+)
+
+func ensureProxied(r *web.Request, next web.Next) *web.Response {
+	secret := os.Getenv("PROXY_SECRET")
+
+	if secret == "" || r.Header.Get("X-Proxy-Secret") != secret {
+		return web.Abort(http.StatusForbidden)
+	}
+
+	return next(r)
+}
+```
+
+Затем зарегистрируйте middleware в callback `Middleware` в `bootstrap/app.go`:
+
+```go
+Middleware: func(m *laravel.Middleware, cfg *config.Config) {
+	// ...
+	m.Reverb.Append(web.MiddlewareFunc(ensureProxied))
+},
+```
+
+Reverb применяет этот middleware ко всем входящим запросам, включая запросы на переход на протокол WebSocket (`/app/{key}`), запросы к API публикации (`/apps`) и health check по адресу `/up`. Middleware выполняется один раз при открытии соединения WebSocket, а не для каждого сообщения. Чтобы пропустить проверки для отдельного endpoint, например `/up`, проверьте значение `r.URL.Path`. Если вернуть ответ до вызова `next`, Reverb отправит обычный HTTP-ответ без перехода на WebSocket.
+
+Глобальные middleware приложения, а также middleware `web` и `api` здесь не выполняются, поэтому middleware Reverb не имеют доступа к сессии и вошедшему пользователю. По-прежнему можно получить конфигурацию через `config.From(r)` и обратиться к [сервисам](services.md) приложения. Если вернуть `web.Abort(403)`, Reverb отправит ответ с этим кодом состояния и пустым телом. Laravel по-прежнему сообщает о серверных ошибках и паниках через ваш [hook Report](errors.md#reporting-errors).
 
 <a name="production"></a>
 ## Production
