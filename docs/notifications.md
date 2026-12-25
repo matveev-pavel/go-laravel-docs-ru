@@ -36,6 +36,7 @@ Laravel доставляет уведомления по электронной 
 package notifications
 
 import (
+	"context"
 	"fmt"
 
 	"go.laravel.com/notification"
@@ -49,7 +50,7 @@ type InvoicePaid struct {
 	Invoice models.Invoice
 }
 
-func (n InvoicePaid) Messages(user *models.User) (notification.Messages, error) {
+func (n InvoicePaid) Messages(ctx context.Context, user *models.User) (notification.Messages, error) {
 	return notification.Messages{
 		Mail: mails.InvoicePaidEmail{Name: user.Name, InvoiceID: n.Invoice.ID},
 		Channels: []any{
@@ -59,9 +60,9 @@ func (n InvoicePaid) Messages(user *models.User) (notification.Messages, error) 
 }
 ```
 
-Аргумент метода — получатель сообщений, в этом примере `*models.User`. Тип аргумента определяет, кому можно отправить уведомление. Чтобы сообщать о том же событии и командам, создайте второй тип уведомления, у которого метод `Messages` принимает `*models.Team`, как в [примере со Slack](#slack-messages).
+Второй аргумент метода — получатель сообщений, в этом примере `*models.User`. Тип аргумента определяет, кому можно отправить уведомление. Чтобы сообщать о том же событии и командам, создайте второй тип уведомления, у которого метод `Messages` принимает `*models.Team`, как в [примере со Slack](#slack-messages).
 
-Laravel вызывает `Messages` один раз для каждого получателя в обработчике или job, который отправляет уведомление. Вызов происходит до отправки сообщений. Метод `Messages` не получает `ctx`, поэтому он не может обращаться к базе данных или генерировать URL маршрутов. Загрузите нужные связанные модели и сгенерируйте URL до отправки уведомления. Для каждой модели и каждого URL предусмотрите в уведомлении своё поле. Если `Messages` вернёт ошибку, ни одно сообщение не будет отправлено.
+Laravel вызывает `Messages` один раз для каждого получателя в обработчике или job, который отправляет уведомление. Вызов происходит до отправки сообщений. Используйте `ctx` для генерации URL или чтения конфигурации. Запрос в `Messages` выполняется заново для каждого получателя, поэтому загрузите нужные модели до отправки уведомления и предусмотрите в нём поле для каждой из них. Если `Messages` вернёт ошибку, ни одно сообщение не будет отправлено.
 
 <a name="mail-messages"></a>
 ### Письма
@@ -73,6 +74,7 @@ Laravel вызывает `Messages` один раз для каждого пол
 package mails
 
 import (
+	"context"
 	"fmt"
 
 	"go.laravel.com/mail"
@@ -83,7 +85,7 @@ type InvoicePaidEmail struct {
 	InvoiceID int64
 }
 
-func (m InvoicePaidEmail) Build() mail.Message {
+func (m InvoicePaidEmail) Build(ctx context.Context) mail.Message {
 	return mail.Message{
 		Subject: fmt.Sprintf("Invoice #%d is paid", m.InvoiceID),
 		View:    "mails.invoice-paid",
@@ -106,25 +108,31 @@ sms.Text{Body: fmt.Sprintf("Invoice #%d is paid.", n.Invoice.ID), From: "+155555
 <a name="slack-messages"></a>
 ### Сообщения в Slack
 
-Сообщение для Slack — это значение типа [`slack.Message`](slack.md#writing-messages) в поле `Channels` уведомления. В нём могут быть блоки, например секции и кнопки. Такие сообщения обычно адресуют всей команде через её канал, поэтому метод `Messages` у такого уведомления принимает команду. Допустим, в приложении есть модель `Team` со столбцом `slack_channel_id`. Поскольку `Messages` не может генерировать URL маршрутов, обработчик получает URL счёта с помощью `urls.Route(r, "invoices.show", "invoice", invoice.ID)` и передаёт его в уведомление:
+Сообщение для Slack — это значение типа [`slack.Message`](slack.md#writing-messages) в поле `Channels` уведомления. В нём могут быть блоки, например секции и кнопки. Такие сообщения обычно адресуют всей команде через её канал, а не одному пользователю, поэтому метод `Messages` у такого уведомления принимает команду. Допустим, в приложении есть модель `Team` со столбцом `slack_channel_id`. Это уведомление публикует сумму счёта и добавляет кнопку, которая ведёт на страницу счёта:
 
 ```go
 // notifications/team_invoice_paid.go
 package notifications
 
 import (
+	"context"
+
 	"go.laravel.com/notification"
 	"go.laravel.com/slack"
+	"go.laravel.com/urls"
 
 	"app/models"
 )
 
 type TeamInvoicePaid struct {
 	Invoice models.Invoice
-	URL     string
 }
 
-func (n TeamInvoicePaid) Messages(team *models.Team) (notification.Messages, error) {
+func (n TeamInvoicePaid) Messages(ctx context.Context, team *models.Team) (notification.Messages, error) {
+	link, err := urls.Route(ctx, "invoices.show", n.Invoice.ID)
+	if err != nil {
+		return notification.Messages{}, err
+	}
 	amount := slack.Markdownf("$%.2f", float64(n.Invoice.Total)/100)
 
 	return notification.Messages{
@@ -136,7 +144,7 @@ func (n TeamInvoicePaid) Messages(team *models.Team) (notification.Messages, err
 					Fields: []slack.Field{{Label: "Amount", Value: amount}},
 				},
 				slack.Actions{Elements: []slack.Element{
-					slack.Button{Label: "View invoice", URL: n.URL},
+					slack.Button{Label: "View invoice", URL: link},
 				}},
 			},
 		}},
@@ -218,7 +226,7 @@ err := notification.SendAll(ctx, notifications.WeeklySummary{Report: report}, te
 <a name="queueing-notifications"></a>
 ### Отправка уведомлений через queue
 
-При вызове `Queue` сообщения отправляет [queue worker](queues.md#running-the-worker). Он повторяет отправку каждого сообщения при сбое провайдера. Запустите worker до того, как ставить уведомления в queue. Можно отложить отправку сообщений и выбрать, в какую queue попадут job. Начните с `notification.Delay`, `notification.OnQueue` или `notification.OnConnection` и при необходимости добавьте остальные вызовы в цепочку перед `Queue`:
+При вызове `Queue` сообщения отправляет [queue worker](queues.md#running-the-worker). Он повторяет отправку каждого сообщения при сбое провайдера. Запустите worker, прежде чем ставить уведомления в queue. Можно отложить отправку сообщений и выбрать, в какую queue попадут job. Начните с `notification.Delay`, `notification.OnQueue` или `notification.OnConnection` и при необходимости добавьте остальные вызовы в цепочку перед `Queue`:
 
 ```go
 err := notification.OnQueue("notifications").
@@ -228,7 +236,7 @@ err := notification.OnQueue("notifications").
 
 Функция `Queue` сразу формирует и рендерит все сообщения. Если в шаблоне есть ошибка, в queue ничего не попадёт. Затем она отправляет по одному job для каждой пары «получатель — канал», как при отправке [писем через queue](mail.md#queueing-mail) и [SMS через queue](sms.md#queueing-messages). Три пользователя и два канала дают шесть job. Если отправить SMS не удалось, повторится только отправка этого SMS. Письмо повторно не отправится.
 
-Без `OnConnection` и `OnQueue` для job с письмами используются `MAIL_QUEUE_CONNECTION` и `MAIL_QUEUE`, для job с SMS — `SMS_QUEUE_CONNECTION` и `SMS_QUEUE`. Для job со Slack и каналами из пакетов используются соединение и queue по умолчанию.
+Без `OnConnection` и `OnQueue` для job с письмами используются `MAIL_QUEUE_CONNECTION` и `MAIL_QUEUE`, для job с SMS — `SMS_QUEUE_CONNECTION` и `SMS_QUEUE`. Для job с сообщениями в Slack и каналы из пакетов используются соединение и queue по умолчанию. Для job с письмами также действуют настройки [`MAIL_TRIES` и `MAIL_BACKOFF`](mail.md#queueing-mail).
 
 Если поставить уведомление в queue внутри [транзакции базы данных](database.md#transactions) и передать её `ctx`, Laravel отправит job только после commit транзакции. При откате Laravel отбросит поставленные в queue уведомления, поэтому пользователи не получат сообщений об изменениях, которые не сохранились. `Send` не ждёт commit, поэтому внутри транзакции ставьте уведомления в queue.
 
@@ -249,7 +257,7 @@ err := notification.Send(ctx, notifications.ImportFinished{Rows: count}, ops)
 Передайте `mail.Address` для `"mail"`, строку с номером телефона для `"sms"` и `slack.Route` для `"slack"`. Laravel пропускает каналы, которых нет среди указанных маршрутов. Для уведомлений с заданными адресами `notification.Routes` служит аргументом метода `Messages`:
 
 ```go
-func (n ImportFinished) Messages(ops notification.Routes) (notification.Messages, error) {
+func (n ImportFinished) Messages(ctx context.Context, ops notification.Routes) (notification.Messages, error) {
 	return notification.Messages{
 		Mail:     mail.Message{Subject: fmt.Sprintf("Imported %d rows", n.Rows)},
 		Channels: []any{slack.Message{Text: slack.Markdownf("Imported %d rows", n.Rows)}},
@@ -263,7 +271,7 @@ func (n ImportFinished) Messages(ops notification.Routes) (notification.Messages
 По умолчанию получателю отправляется сообщение по каждому каналу, для которого `Messages` его сформировал. Можно разрешить пользователям включать и отключать отдельные каналы или выбирать каналы по данным уведомления. Метод `Messages` принимает получателя, поэтому может пропустить для него любой канал. Допустим, в таблице пользователей есть столбец `sms_alerts`, значение которого пользователь задаёт на странице настроек:
 
 ```go
-func (n InvoicePaid) Messages(user *models.User) (notification.Messages, error) {
+func (n InvoicePaid) Messages(ctx context.Context, user *models.User) (notification.Messages, error) {
 	messages := notification.Messages{
 		Mail: mails.InvoicePaidEmail{Name: user.Name, InvoiceID: n.Invoice.ID},
 	}
@@ -290,7 +298,7 @@ func (n InvoicePaid) Messages(user *models.User) (notification.Messages, error) 
 Чтобы отправить уведомление через канал из пакета, добавьте сообщение для этого канала в поле `Channels` уведомления. Laravel определит канал по типу сообщения. Допустим, пакет `github.com/example/discord` предоставляет канал, который отправляет `discord.Message` по URL webhook:
 
 ```go
-func (n InvoicePaid) Messages(user *models.User) (notification.Messages, error) {
+func (n InvoicePaid) Messages(ctx context.Context, user *models.User) (notification.Messages, error) {
 	return notification.Messages{
 		Mail: mails.InvoicePaidEmail{Name: user.Name, InvoiceID: n.Invoice.ID},
 		Channels: []any{
@@ -365,9 +373,9 @@ func send(ctx context.Context, webhookURL string, message Message) error {
 
 Если у типа сообщения есть метод `Validate() error`, как у `Message`, Laravel вызывает его для каждого сообщения при его формировании. Тогда сообщение, которое провайдер отклонил бы, вызовет ошибку уже в коде отправителя и в тестах, ещё до того, как за отправку возьмётся queue worker. Проверяйте так ограничения из документации провайдера, например лимит Discord в 2000 символов.
 
-Если функция отправки возвращает ошибку, job в queue повторяет попытку, кроме случая, когда у ошибки есть метод `Permanent() bool`, возвращающий истину. У ошибки, которую `EnsureSuccessful` возвращает при ответе `404` от удалённого webhook, уже есть такой метод. Поэтому повторные попытки для канала Discord из примера прекращаются без дополнительного кода.
+Если функция отправки возвращает ошибку, job в queue повторяет попытку, кроме случая, когда у ошибки есть метод `Permanent() bool`, возвращающий истину. У ошибки, которую `EnsureSuccessful` возвращает при ответе `404`, когда webhook удалён, уже есть такой метод. Поэтому повторные попытки для канала Discord из примера прекращаются без дополнительного кода.
 
-Когда вы ставите в queue уведомление для канала из пакета, Laravel записывает имя канала, здесь `"discord"`, в job. По этому имени worker определяют, какую функцию отправки вызвать. Если пакет уже используется, сохраняйте имя канала, чтобы job, которые уже находятся в queue, продолжали выполняться.
+Когда вы ставите в queue уведомление для канала из пакета, Laravel записывает имя канала, здесь `"discord"`, в job. По этому имени worker определяют, какую функцию отправки вызвать. Если пакет уже используется, не меняйте имя канала, чтобы job, которые уже находятся в queue, продолжали выполняться.
 
 Пакет регистрирует канал в методе `Register`. После этого каждое приложение, в котором установлен пакет, может отправлять уведомления через этот канал:
 

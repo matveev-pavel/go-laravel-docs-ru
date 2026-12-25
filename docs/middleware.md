@@ -336,7 +336,7 @@ team.Get("/team/audit-log", auditlog.Index).Middleware(billing.Plan{Name: "enter
 | `StartSession` | `web` | Загружает [сессию](session.md) перед обработкой запроса и сохраняет её после. |
 | `ValidateCSRFToken` | `web` | Отклоняет межсайтовые запросы, которые меняют состояние. Подробнее см. раздел о [защите от CSRF](csrf.md). |
 
-Группа `api` пуста. В новых приложениях в `bootstrap/app.go` в конец группы `web` также добавляются два middleware. [`auth.Session`](authentication.md#the-session-middleware) находит вошедшего пользователя, а [`inertia.Middleware`](inertia.md#the-inertia-middleware) выполняет рендеринг страниц Inertia.
+В новых приложениях в `bootstrap/app.go` в конец группы `web` также добавляются два middleware. [`auth.Session`](authentication.md#the-session-middleware) находит вошедшего пользователя, а [`inertia.Middleware`](inertia.md#the-inertia-middleware) выполняет рендеринг страниц Inertia.
 
 <a name="customizing-the-defaults"></a>
 ### Настройка middleware по умолчанию

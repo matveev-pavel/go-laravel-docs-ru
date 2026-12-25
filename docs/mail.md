@@ -41,6 +41,7 @@
 | `MAIL_MAILER` | Mailer по умолчанию | `log` |
 | `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME` | Отправитель для писем, в которых он не указан | `hello@example.com` с именем из `APP_NAME` |
 | `MAIL_QUEUE_CONNECTION`, `MAIL_QUEUE` | Куда попадают [письма, поставленные в queue](#queueing-mail) | Соединение по умолчанию для queue и queue по умолчанию для этого соединения |
+| `MAIL_TRIES`, `MAIL_BACKOFF` | Число попыток, которые worker делает для каждого [письма в queue](#queueing-mail), и интервалы между попытками (в секундах, через запятую) | `3` и `10,60` |
 | `MAIL_LOGO_URL` | Изображение в [шапке письма](#mail-views) | Изображения нет, поэтому в шапке выводится `APP_NAME` |
 
 <a name="mailers"></a>
@@ -168,6 +169,7 @@ Mailable — это тип, который описывает один вид п
 package mails
 
 import (
+	"context"
 	"fmt"
 
 	"go.laravel.com/mail"
@@ -179,7 +181,7 @@ type OrderShipped struct {
 	Order models.Order
 }
 
-func (m OrderShipped) Build() mail.Message {
+func (m OrderShipped) Build(ctx context.Context) mail.Message {
 	return mail.Message{
 		Subject: fmt.Sprintf("Order #%d has shipped", m.Order.ID),
 		View:    "mails.order-shipped",
@@ -192,7 +194,7 @@ func (m OrderShipped) Build() mail.Message {
 
 Laravel формирует HTML-тело письма из представления и автоматически создаёт на его основе [текстовую версию](#plain-text-versions). Почтовые клиенты и спам-фильтры получают оба формата, а вам достаточно поддерживать один шаблон.
 
-Код отправки заполняет поля mailable. Laravel вызывает `Build`, когда этот код вызывает `Send` или `Queue`. Метод `Build` не принимает `ctx`, поэтому формируйте URL в представлении. Функции `route` и `url` работают там так же, как и в других представлениях.
+Код отправки заполняет поля mailable. Laravel вызывает `Build`, когда этот код вызывает `Send` или `Queue`. Чтобы прочитать конфигурацию или сформировать URL, используйте `ctx`, который получает `Build`. URL начинаются со значения `APP_URL`, как и в представлении письма.
 
 В сообщении mailable можно указать собственных получателей и вложения. Например, письмо со счётом всегда отправляется пользователю, для которого этот счёт выписан. Поля `To`, `CC`, `BCC` и `ReplyTo` принимают [адреса](#recipients), а поле `Attachments` — [вложения](#attachments):
 
@@ -203,7 +205,7 @@ type InvoicePaid struct {
 	PDF    []byte
 }
 
-func (m InvoicePaid) Build() mail.Message {
+func (m InvoicePaid) Build(ctx context.Context) mail.Message {
 	return mail.Message{
 		To:      []mail.Address{m.User.MailAddress()},
 		Subject: fmt.Sprintf("Invoice #%d", m.Number),
@@ -556,7 +558,21 @@ err := mail.To(customer).
 	Queue(r, mails.OrderShipped{Order: order})
 ```
 
-При постановке в queue Laravel формирует письмо и шифрует его ключом приложения. Так ссылки для сброса пароля и другие секретные данные защищены, пока письмо находится в queue. Worker делает три попытки: вторую через десять секунд после первой, третью через минуту после второй. Если провайдер окончательно отклоняет письмо, например из-за несуществующего адреса, job завершается ошибкой без повторной попытки и появляется в выводе `laravel queue:failed`. Как и любой job, письмо, поставленное в queue с `ctx` транзакции, ждёт commit этой [транзакции](queues.md#jobs-and-database-transactions). При откате письмо отбрасывается.
+На отправку каждого письма из queue у worker есть три попытки. Перед второй попыткой он ждёт 10 секунд, перед третьей — минуту. Если сбой у почтового провайдера длится дольше, [job завершится ошибкой](queues.md#failed-jobs) и клиент не получит письмо. Чтобы увеличить время, в течение которого worker повторяет отправку, задайте `MAIL_TRIES` и `MAIL_BACKOFF` в `.env`. Эти переменные действуют для всех писем в queue, в том числе для писем, которые Laravel отправляет для сброса пароля и подтверждения адреса:
+
+```ini
+MAIL_TRIES=8
+MAIL_BACKOFF=10,60,600
+```
+
+С этими значениями worker ждёт сначала 10 секунд, затем минуту, а перед каждой оставшейся попыткой — по 10 минут. Чтобы задать другие значения для отдельного письма, вызовите `Tries` и `Backoff` перед постановкой письма в queue:
+
+```go
+err := mail.To(customer).
+	Tries(5).
+	Backoff(30*time.Second, 5*time.Minute).
+	Queue(r, mails.OrderShipped{Order: order})
+```
 
 Содержимое письма определяется в момент постановки в queue. Если отправку отложить, письмо покажет заказ таким, каким он был в тот момент. Если нужны данные на момент отправки письма, отправьте собственный [job](queues.md), который загрузит данные и вызовет `Send`:
 
@@ -622,7 +638,7 @@ type InvoicePaid struct {
 	PDF    []byte
 }
 
-func (m InvoicePaid) Build() mail.Message {
+func (m InvoicePaid) Build(ctx context.Context) mail.Message {
 	return mail.Message{
 		Subject: fmt.Sprintf("Invoice #%d", m.Number),
 		View:    "mails.invoice-paid",

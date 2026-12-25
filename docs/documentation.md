@@ -38,6 +38,7 @@
     - [Feature Flags](feature-flags.md)
     - [Хранение файлов](filesystem.md)
     - [HTTP-клиент](http-client.md)
+    - [Локализация](localization.md)
     - [Разработка пакетов](packages.md)
     - [Процессы](processes.md)
     - [Queues](queues.md)
@@ -60,12 +61,15 @@
     - [Поиск](search.md)
 - ## Безопасность
     - [Аутентификация](authentication.md)
+    - [Аутентификация API](api-authentication.md)
     - [Авторизация](authorization.md)
     - [Подтверждение адреса электронной почты](verification.md)
     - [Шифрование](encryption.md)
     - [Хеширование](hashing.md)
     - [Сброс пароля](passwords.md)
     - [Вход через внешних провайдеров](social-login.md)
+- ## ИИ
+    - [AI SDK](ai.md)
 - ## Коммуникации
     - [Почта](mail.md)
     - [Уведомления](notifications.md)

@@ -170,6 +170,7 @@ func From(ctx context.Context) *Services {
 | Пакет | Содержимое |
 | --- | --- |
 | `features/` | [Feature flag](feature-flags.md#defining-features). |
+| `lang/` | [Переводы](localization.md), которые `lang.go` встраивает в исполняемый файл. |
 | `mails/` | [Mailable](mail.md#writing-mailables). |
 | `notifications/` | [Уведомления](notifications.md#writing-notifications). |
 | `policies/` | [Policy для авторизации](authorization.md#writing-policies). |

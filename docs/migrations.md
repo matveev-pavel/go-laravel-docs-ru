@@ -101,6 +101,7 @@ var All = []db.Migration{
 
 | Helper | Что создаёт |
 | --- | --- |
+| `auth.CreateTokensTable` | Таблицу [персональных token доступа](api-authentication.md#the-tokens-table) |
 | `cache.CreateTables` | Таблицы `cache` и `cache_locks` для [хранилища cache](cache.md#the-database-store) |
 | `feature.CreateTable` | Таблицу `features` для [хранилища feature flag](feature-flags.md#the-features-table) |
 | `queue.CreateTables` | Таблицы `jobs`, `failed_jobs`, `job_batches` и `job_batch_jobs` для [queue](queues.md#the-jobs-table) |

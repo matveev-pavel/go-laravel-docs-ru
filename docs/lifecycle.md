@@ -73,7 +73,7 @@ Laravel не хранит состояние приложения в глоба�
 
 Как только Laravel находит маршрут, начинается отсчёт его [тайм-аута](routing.md#timeouts). Запрос проходит через middleware маршрута, а затем попадает в его обработчик:
 
-1. **Группа middleware для файла маршрутов.** Для маршрутов из `routes/web.go` выполняются middleware из [группы middleware](middleware.md#laravels-default-middleware) `web`. Они расшифровывают cookie, запускают сессию и проверяют CSRF token. В `bootstrap/app.go` приложение также добавляет в группу `web` аутентификацию по сессии и middleware Inertia. Для маршрутов из `routes/api.go` выполняются middleware группы `api`. Эта группа пуста, пока вы сами не добавите в неё middleware, поэтому маршруты API по умолчанию работают без сессии и cookie.
+1. **Группа middleware для файла маршрутов.** Для маршрутов из `routes/web.go` выполняются middleware из [группы middleware](middleware.md#laravels-default-middleware) `web`. Они расшифровывают cookie, запускают сессию и проверяют CSRF token. В `bootstrap/app.go` приложение также добавляет в группу `web` аутентификацию по сессии и middleware Inertia. Для маршрутов из `routes/api.go` выполняются middleware группы `api`.
 2. **Собственные middleware маршрута.** Это [middleware, которые вы назначаете](middleware.md#assigning-middleware-to-routes) самому маршруту или группе, в которую он входит. Один из примеров — `auth.Authenticate`.
 3. **Обработчик.** Laravel сначала читает тело запроса. Если оно некорректно или [слишком велико](routing.md#request-limits), запрос завершится ошибкой ещё до того, как тело попадёт в ваш код. Затем ваш [обработчик](handlers.md) выполняет логику приложения и возвращает `*web.Response`.
 

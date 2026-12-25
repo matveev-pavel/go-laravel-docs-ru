@@ -521,21 +521,18 @@ search := db.FullText{
 <a name="vector-similarity"></a>
 ### Сходство векторов
 
-Векторный поиск находит строки по смыслу, без точного совпадения слов. Сохраняйте в каждой строке векторный embedding, полученный, например, от модели ИИ, и ищите строки с векторами, ближайшими к целевому embedding. Векторные запросы работают в PostgreSQL с расширением [pgvector](https://github.com/pgvector/pgvector) и в MariaDB 11.7 и новее. Создайте столбец через [`table.Vector`](schema.md#vector-columns).
+Векторный поиск находит строки по смыслу, без точного совпадения слов. Сохраняйте в каждой строке векторный embedding и ищите строки с векторами, ближайшими к целевому embedding. Векторные запросы работают в PostgreSQL с расширением [pgvector](https://github.com/pgvector/pgvector) и в MariaDB 11.7 и новее. Создайте столбец через [`table.Vector`](schema.md#vector-columns).
 
-Чтобы сохранить embedding, преобразуйте его в `db.Vector`. Это тип на основе `[]float32`:
+Если вы используете [AI SDK](ai.md#querying-embeddings), передавайте обычный текст через `db.Embed` при вставке или обновлении строк. Laravel автоматически создаст embedding перед выполнением запроса:
 
 ```go
-// The embedding your AI provider returns for the document's text...
-embedding := []float32{0.12, -0.53, 0.88}
-
 err := db.Table("documents").Insert(ctx, db.Values{
-	"title":     "Napa Valley wineries",
-	"embedding": db.Vector(embedding),
+	"title":     "Napa Valley Guide",
+	"embedding": db.Embed("Napa Valley has great wine."),
 })
 ```
 
-Метод `WhereVectorSimilarTo(column, embedding, minSimilarity)` оставляет строки, у которых сходство с заданным embedding не ниже `minSimilarity`, и сортирует их по убыванию сходства. Оценка сходства лежит в диапазоне от 0 до 1, где 1 означает точное совпадение:
+Метод `WhereVectorSimilarTo(column, target, minSimilarity)` оставляет строки, у которых сходство с целевым embedding не ниже `minSimilarity`, и сортирует их по убыванию сходства. Косинусное сходство принимает значения от -1 до 1. Для сонаправленных векторов оно равно 1, для перпендикулярных — 0, для противоположно направленных — -1. Если передать обычную строку, Laravel автоматически создаст поисковый embedding и сохранит его в cache:
 
 ```go
 type Document struct {
@@ -545,12 +542,23 @@ type Document struct {
 }
 
 documents, err := db.Table("documents").
+	WhereVectorSimilarTo("embedding", "best wineries in Napa Valley", 0.4).
+	Limit(10).
+	Get[Document](ctx)
+```
+
+Если у вас уже есть вектор embedding (например, `db.Vector`, `ai.Embedding` или считанный из другой строки `[]float32`), передайте его напрямую в `Insert`, `WhereVectorSimilarTo` или `OrderByVectorDistance`:
+
+```go
+embedding := db.Vector{0.12, -0.53, 0.88}
+
+documents, err := db.Table("documents").
 	WhereVectorSimilarTo("embedding", embedding, 0.4).
 	Limit(10).
 	Get[Document](ctx)
 ```
 
-У поискового embedding должно быть столько же измерений, сколько у векторов в столбце. Если нужно найти ближайшие строки независимо от степени сходства, например пять документов, наиболее похожих на тот, который сейчас просматривает читатель, используйте `OrderByVectorDistance("embedding", document.Embedding)` с лимитом. Сохранённый вектор считывается в поле типа `db.Vector`, откуда его можно без преобразований передать в любой из этих двух методов.
+У поискового embedding должно быть столько же измерений, сколько у векторов в столбце. Если нужно найти ближайшие строки независимо от степени сходства, например пять документов, наиболее близких к поисковой фразе или к документу, который сейчас просматривает читатель, используйте `OrderByVectorDistance("embedding", document.Embedding)` с лимитом. Вместо вектора можно передать обычную строку. Сохранённый вектор считывается в поле типа `db.Vector`, откуда его можно без преобразований передать в любой из этих двух методов. Подробнее о том, как создавать embedding, сохранять их в cache и выполнять по ним запросы, читайте в [руководстве по AI SDK](ai.md#querying-embeddings).
 
 <a name="ordering-grouping-limit-and-offset"></a>
 ## Сортировка, группировка, лимит и смещение

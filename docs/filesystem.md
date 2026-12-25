@@ -6,6 +6,7 @@
     - [Laravel Cloud Object Storage](#laravel-cloud-object-storage)
     - [S3-совместимые диски](#s3-compatible-disks)
         - [Тайм-ауты](#s3-timeouts)
+        - [Шифрование и класс хранения](#s3-encryption-and-storage-class)
         - [Учётные данные AWS](#aws-credentials)
     - [Диски с резервным источником чтения](#read-through-disks)
 - [Получение экземпляров дисков](#obtaining-disk-instances)
@@ -165,6 +166,24 @@ cfg.Filesystems.Disks["documents"] = config.S3Disk{
 ```
 
 `Timeout` действует для каждого запроса и включает время отправки файла. При загрузке файла по частям тайм-аут отсчитывается отдельно для каждой части. При скачивании тайм-аут действует только до получения заголовков ответа от S3, поэтому на чтение файла можно потратить больше времени.
+
+<a name="s3-encryption-and-storage-class"></a>
+#### Шифрование и класс хранения
+
+Если policy для вашего bucket отклоняет загрузку файлов без запроса на шифрование на стороне сервера, любая запись через диск S3 с настройками по умолчанию завершится ошибкой `AccessDenied`. Чтобы запрашивать шифрование при сохранении каждого файла на диск, задайте `ServerSideEncryption` в `config.S3Disk`. Вы также можете выбрать ключ KMS для шифрования файлов и более дешёвый класс хранения для файлов, которые редко читаете:
+
+```go
+cfg.Filesystems.Disks["uploads"] = config.S3Disk{
+	Bucket:               "acme-uploads",
+	Region:               "eu-west-1",
+	ServerSideEncryption: "aws:kms",
+	KMSKeyID:             "alias/uploads",
+	BucketKeyEnabled:     true,
+	StorageClass:         "STANDARD_IA",
+}
+```
+
+Чтобы использовать ключи, которыми управляет S3, присвойте `ServerSideEncryption` значение `AES256` и не задавайте `KMSKeyID` и `BucketKeyEnabled`. Параметр `BucketKeyEnabled` включает S3 Bucket Key. Это сокращает число запросов к KMS и снижает расходы на этот сервис.
 
 <a name="aws-credentials"></a>
 #### Учётные данные AWS
@@ -574,6 +593,23 @@ func Update(r *web.Request) *web.Response {
 
 ```go
 err := storage.Delete(r, "avatars/1.png")
+```
+
+Чтобы удалить несколько файлов за один вызов, передайте их пути в `storage.DeleteMany`. На дисках S3 и Laravel Cloud каждый запрос удаляет до 1000 файлов:
+
+```go
+err := storage.DeleteMany(r, []string{"reports/january.csv", "reports/february.csv"})
+```
+
+Если часть файлов удалить не удаётся, Laravel всё равно удаляет остальные и возвращает ошибку `*storage.DeleteError`. В ней перечислены пути к неудалённым файлам и причина сбоя для каждого:
+
+```go
+err := storage.DeleteMany(r, paths)
+if failed, ok := errors.AsType[*storage.DeleteError](err); ok {
+	for _, failure := range failed.Failures {
+		slog.WarnContext(r, "file not deleted", "path", failure.Path, "error", failure.Err)
+	}
+}
 ```
 
 <a name="directories"></a>

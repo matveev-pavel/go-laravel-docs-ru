@@ -515,7 +515,9 @@ table.Vector("embedding", 1536).Nullable().Index()
 <a name="registering-an-embedder"></a>
 #### Регистрация генератора embedding
 
-Laravel сам не обращается к провайдеру embedding. Реализуйте интерфейс `search.Embedder`, возвращающий по одному `db.Vector` на каждый входной текст в том же порядке, и зарегистрируйте реализацию как `SearchEmbedder` в `bootstrap/app.go`:
+Laravel автоматически вычисляет embedding с помощью [AI SDK](ai.md#embeddings). Провайдер задаётся в `AI_EMBEDDINGS_PROVIDER`, а размерность возвращает `SearchEmbeddingDimensions`. Laravel сам передаёт подсказки для документов и запросов и управляет cache. Дополнительная настройка в `bootstrap/app.go` не нужна.
+
+Чтобы заменить генератор embedding для поиска (например, чтобы использовать другого провайдера или другую модель), реализуйте интерфейс `search.Embedder`, возвращающий по одному `db.Vector` на каждый входной текст в том же порядке, и зарегистрируйте реализацию как `SearchEmbedder` в `bootstrap/app.go`:
 
 ```go
 // services/embedder.go
@@ -524,14 +526,22 @@ package services
 import (
 	"context"
 
+	"go.laravel.com/ai"
 	"go.laravel.com/db"
 )
 
 type Embedder struct{}
 
 func (Embedder) Embed(ctx context.Context, texts []string) ([]db.Vector, error) {
-	// Generate embeddings with OpenAI or another provider...
-	return nil, nil
+	res, err := ai.Embeddings(texts...).
+		Provider("openai").
+		Dimensions(1536).
+		Run(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	return res.Embeddings, nil
 }
 ```
 
@@ -543,7 +553,7 @@ return laravel.Options{
 }
 ```
 
-После регистрации Laravel вычисляет embedding модели при каждой [синхронизации](#keeping-the-index-in-sync), обрабатывая до 100 строк за вызов. С движком `database` Laravel тоже вычисляет embedding после `model.Create` и после обновления полей с тегами. Он сохраняет вектор в столбец `embedding` без повторной синхронизации. Чтобы вычислить embedding для уже существующих строк, выполните [`search:import`](#importing-and-flushing).
+Laravel вычисляет embedding модели при каждой [синхронизации](#keeping-the-index-in-sync), обрабатывая до 100 строк за вызов. С движком `database` Laravel тоже вычисляет embedding после `model.Create` и после обновления полей с тегами. Он сохраняет вектор в столбец `embedding` без повторной синхронизации. Чтобы вычислить embedding для уже существующих строк, выполните [`search:import`](#importing-and-flushing).
 
 <a name="customizing-the-embedded-text"></a>
 #### Выбор текста для генерации embedding
