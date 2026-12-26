@@ -56,7 +56,6 @@
 | `resources/js/pages/` | Компоненты страниц [Inertia](inertia.md). Обработчик рендерит компонент по имени: например, `inertia.Render("Welcome", ...)` рендерит `Welcome.tsx`. Компонент `Error.tsx` рендерит [страницы ошибок](inertia.md#error-pages) приложения. |
 | `resources/views/app.html` | [Корневое представление](inertia.md#the-root-view), HTML-документ, внутри которого рендерится каждая страница. Остальные [представления](views.md) тоже лежат в `resources/views`. |
 | `resources/css/app.css` | Стили, которые импортируют Tailwind. |
-| `resources/images/` | Изображения, которые импортируют страницы. Vite включает их в сборку вместе с остальными ассетами. |
 | `resources/resources.go` | Переменная `Views` встраивает `resources/views` в исполняемый файл, поэтому при deploy достаточно выложить один файл. |
 
 <a name="the-storage-directory"></a>
@@ -66,7 +65,7 @@
 
 В production загруженные файлы обычно держат в объектном хранилище. Тогда все серверы видят одни и те же файлы, которые сохраняются и после повторного deploy. [Laravel Cloud Object Storage](filesystem.md#laravel-cloud-object-storage) работает из коробки и не требует установки. Можно также использовать любой [диск, совместимый с S3](filesystem.md#s3-compatible-disks): укажите значения переменных `AWS_*` в файле `.env`.
 
-В `storage/logs/` лежат файлы [канала log](logging.md#channels) `daily`. Новые приложения пишут в стандартный поток ошибок, а предупреждения и ошибки дополнительно записывают сюда в отдельный файл на каждый день.
+В `storage/logs/` лежат файлы [канала log](logging.md#channels) `daily`. Новые приложения пишут только в стандартный поток ошибок, поэтому этот каталог остаётся пустым, пока вы не добавите `daily` в `LOG_CHANNEL` в файле `.env`.
 
 <a name="the-tests-directory"></a>
 ### Каталог `tests`

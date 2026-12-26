@@ -90,7 +90,7 @@ DATABASE_URL=postgres://postgres@127.0.0.1/laravel
 > [!NOTE]
 > Если PostgreSQL ещё не установлен на вашем компьютере, [DBngin](https://dbngin.com/) (macOS и Windows) и [Postgres.app](https://postgresapp.com/) (macOS) позволяют запустить локальный сервер PostgreSQL в несколько кликов.
 
-Если ваш сервер PostgreSQL использует другое имя пользователя, пароль или порт, укажите их в этом URL. Подробнее об этой настройке читайте в разделе [о конфигурации](database.md#configuration) руководства по базам данных. Затем запустите [миграции](migrations.md) из каталога приложения, чтобы создать таблицы `users` и `sessions`, а также таблицы для queue.
+Если ваш сервер PostgreSQL использует другое имя пользователя, пароль или порт, укажите их в этом URL. Подробнее об этой настройке читайте в разделе [о конфигурации](database.md#configuration) руководства по базам данных. Затем запустите [миграции](migrations.md) из каталога приложения, чтобы создать таблицы `users` и `sessions`, а также таблицы для cache и queue.
 
 ```shell
 laravel migrate
@@ -98,7 +98,7 @@ laravel migrate
 
 Если базы данных ещё нет, команда `migrate` предложит её создать.
 
-Вместо PostgreSQL можно использовать SQLite, MySQL или MariaDB. В файле `bootstrap/app.go` замените `postgres.Driver` в списке `Drivers` на `sqlite.Driver` или `mysql.Driver` и вместо `db/postgres` импортируйте пакет выбранного драйвера, `go.laravel.com/db/sqlite` или `go.laravel.com/db/mysql`. В файле `go.sum` нового приложения перечислены только зависимости драйвера PostgreSQL. Чтобы добавить зависимости нового драйвера, выполните `go mod tidy`.
+Вместо PostgreSQL можно использовать SQLite, MySQL или MariaDB. В файле `bootstrap/app.go` замените `postgres.Driver` в списке `Drivers` на `sqlite.Driver` или `mysql.Driver` и вместо `db/postgres` импортируйте пакет выбранного драйвера — `go.laravel.com/db/sqlite` или `go.laravel.com/db/mysql`. В файле `go.sum` нового приложения перечислены только зависимости драйвера PostgreSQL. Чтобы добавить зависимости нового драйвера, выполните `go mod tidy`.
 
 ```shell
 go mod tidy

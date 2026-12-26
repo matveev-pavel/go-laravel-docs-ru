@@ -556,6 +556,34 @@ cached := res.Usage.CacheReadTokens
 uncached := res.Usage.UncachedInputTokens()
 ```
 
+Некоторые провайдеры также сообщают сведения, которые влияют на стоимость запроса помимо расхода token. Например, Anthropic передаёт `speed` и число запросов веб-поиска. В `RawUsage` каждого шага хранится объект `usage` провайдера в виде исходного JSON. Из него можно декодировать любое поле, которое передал провайдер:
+
+```go
+for _, step := range res.Steps {
+	if step.RawUsage == nil {
+		continue
+	}
+
+	var usage struct {
+		Speed         string `json:"speed"`
+		ServerToolUse struct {
+			WebSearchRequests int `json:"web_search_requests"`
+		} `json:"server_tool_use"`
+	}
+	if err := json.Unmarshal(step.RawUsage, &usage); err != nil {
+		return web.Fail(err)
+	}
+
+	slog.InfoContext(r, "Step finished",
+		"step", step.Number,
+		"speed", usage.Speed,
+		"searches", usage.ServerToolUse.WebSearchRequests,
+	)
+}
+```
+
+Если провайдер не передаёт сведения о расходе, `RawUsage` равно `nil`. Набор ключей в объекте зависит от провайдера.
+
 В `res.Steps` по порядку записаны все завершённые шаги модели. В `res.StoppedBy` указана причина завершения цикла, например `ai.StoppedNatural`, `ai.StoppedMaxSteps` или `ai.StoppedAwaitingApproval`.
 
 <a name="returning-responses-from-handlers"></a>
@@ -771,7 +799,7 @@ for ev, err := range stream.Events() {
 - **Жизненный цикл**: `StreamEventStart`, `StreamEventStepStart`, `StreamEventStepFinish`, `StreamEventFinish`
 - **Текст**: `StreamEventTextStart`, `StreamEventTextDelta`, `StreamEventTextEnd`
 - **Рассуждения**: `StreamEventReasoningStart`, `StreamEventReasoningDelta`, `StreamEventReasoningEnd`
-- **Инструменты**: `StreamEventToolInputDelta`, `StreamEventToolCall`, `StreamEventToolProgress`, `StreamEventToolResult`, `StreamEventApprovalRequest`
+- **Инструменты**: `StreamEventToolInputDelta`, `StreamEventToolInputError`, `StreamEventToolCall`, `StreamEventToolProgress`, `StreamEventToolResult`, `StreamEventApprovalRequest`
 - **Метаданные провайдера**: `StreamEventCitation`
 
 Если вам нужен только итоговый ответ после полного чтения потока, вызовите `res, err := stream.Finish()`.
@@ -1315,6 +1343,14 @@ type RefundInput struct {
 
 var IssueRefund = ai.Function("issue_refund", "Issue a refund for an order.",
 	func(ctx context.Context, in RefundInput) (map[string]any, error) {
+		order, err := model.Find[models.Order](ctx, in.OrderID)
+		if err != nil {
+			return nil, err
+		}
+		if err := auth.Authorize(ctx, policies.RefundOrder(&order)); err != nil {
+			return nil, err
+		}
+
 		return processRefund(ctx, in.OrderID, in.Amount)
 	},
 ).NeedsApprovalWhen(func(ctx context.Context, in RefundInput) (bool, error) {
@@ -1322,7 +1358,9 @@ var IssueRefund = ai.Function("issue_refund", "Issue a refund for an order.",
 })
 ```
 
-Laravel заново проверяет условия подтверждения после выполнения `RepairToolCall`. Поэтому исправленные аргументы не могут обойти условную проверку подтверждения.
+Laravel заново проверяет условия подтверждения после выполнения `RepairToolCall`. Поэтому исправленные аргументы не могут обойти проверку по условию.
+
+При подтверждении вызова инструмента права пользователя на действие не проверяются. Поэтому проверяйте их внутри инструмента, как в обработчике маршрута. В этом примере policy `RefundOrder` определяет, может ли пользователь вернуть платёж по заказу. О том, как писать policy, читайте в [руководстве по авторизации](authorization.md#writing-policies).
 
 <a name="inspecting-and-resuming-approvals"></a>
 ### Просмотр запросов на подтверждение и возобновление работы
@@ -1344,7 +1382,7 @@ if res.AwaitingApproval() {
 }
 ```
 
-Формируйте решения через `ai.Approve(callID)`, `ai.ApproveWith(callID, editedArgs)`, `ai.Deny(callID, reason)` и `ai.AlwaysApprove(callID)` или заполните `ai.Decisions` напрямую из JSON запроса. Принимается как отдельный объект решения, так и массив `ai.ApprovalDecision`:
+Формируйте решения через `ai.Approve(callID)`, `ai.ApproveWith(callID, editedArgs)`, `ai.Deny(callID, reason)` и `ai.AlwaysApprove(callID)`:
 
 ```go
 decisions := ai.Approve(callID)
@@ -1356,7 +1394,7 @@ decisions = ai.Deny(callID, "Order is past the 30-day refund window.")
 decisions = ai.AlwaysApprove(callID)
 ```
 
-Прежде чем выполнить хотя бы один подтверждённый вызов, Laravel сверяет весь набор `Decisions` со всеми ожидающими вызовами. Если ID вызова отсутствует, неизвестен или token был изменён, Laravel возвращает `*ai.ApprovalMismatchError` (HTTP `409 Conflict`), не выполняя ни одного инструмента.
+Прежде чем выполнить хотя бы один подтверждённый вызов, Laravel сверяет весь набор `Decisions` со всеми ожидающими вызовами. Если ID вызова отсутствует или неизвестен либо token был изменён, Laravel возвращает `*ai.ApprovalMismatchError` (HTTP `409 Conflict`), не выполняя ни одного инструмента.
 
 Если агент ждёт решения при [потоковой передаче](#streaming), стандартный поток SSE Laravel отправляет событие `tool_approval_request`, потоки `.Vercel()` передают встроенные элементы протокола для подтверждения, а потоки `.AGUI()` — сигналы прерывания.
 
@@ -1393,11 +1431,11 @@ func StartRefundChat(r *web.Request) *web.Response {
 }
 ```
 
-Затем добавьте второй маршрут, который принимает решения пользователя по приостановленному диалогу. Тип `ai.Decisions` поддерживает десериализацию JSON. Провалидируйте тело запроса и передайте полученные решения в `agent.Resume(conversationID, decisions, owner)`, чтобы выполнить подтверждённые вызовы и продолжить цикл агента:
+Затем добавьте второй маршрут, который принимает решения пользователя по приостановленному диалогу. Для каждого вызова прочитайте, подтвердил ли его пользователь, и соберите решения в `ai.Decisions`. Передайте их в `agent.Resume(conversationID, decisions, owner)`, чтобы выполнить подтверждённые вызовы и продолжить цикл агента:
 
 ```go
 type DecideRefundInput struct {
-	Decisions ai.Decisions `json:"decisions"`
+	Decisions map[string]bool `json:"decisions"`
 }
 
 func (f *DecideRefundInput) Rules() validation.Rules {
@@ -1412,11 +1450,20 @@ func DecideRefund(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	decisions := ai.NewDecisions()
+	for callID, approved := range in.Decisions {
+		if approved {
+			decisions = decisions.Approve(callID)
+		} else {
+			decisions = decisions.Deny(callID, "The user declined.")
+		}
+	}
+
 	convID := ai.ConversationID(r.PathValue("conversation"))
 
 	res, err := BillingAgent.Resume(
 		convID,
-		in.Decisions,
+		decisions,
 		ai.OwnerFromContext(r),
 	).Run(r)
 	if err != nil {
@@ -1427,34 +1474,27 @@ func DecideRefund(r *web.Request) *web.Response {
 }
 ```
 
-Когда `res.Response()` возвращает `awaiting_approval`, фронтенд показывает вызовы, ожидающие подтверждения, и отправляет решения пользователя в endpoint для подтверждения:
+Когда `res.Response()` возвращает `awaiting_approval`, фронтенд показывает вызовы, ожидающие подтверждения, и отправляет решения пользователя в endpoint для подтверждения. Для каждого ID вызова инструмента фронтенд передаёт `true` или `false`:
 
 ```json
 {
-	"decisions": [
-		{
-			"call_id": "call_abc",
-			"action": "approve"
-		},
-		{
-			"call_id": "call_def",
-			"action": "deny",
-			"reason": "Order is past the 30-day refund window."
-		}
-	]
+	"decisions": {
+		"call_abc": true,
+		"call_def": false
+	}
 }
 ```
 
 В сценариях без сохранения состояния и таблиц диалогов прочитайте `approval_token` в поле типа `ai.ApprovalToken` или вызовите `ai.ParseApprovalToken(raw)`. Затем возобновите работу через `agent.ContinueWith(token, decisions).Run(r)`:
 
 ```go
-res, err := BillingAgent.ContinueWith(in.ApprovalToken, in.Decisions).Run(r)
+res, err := BillingAgent.ContinueWith(in.ApprovalToken, decisions).Run(r)
 ```
 
 <a name="combining-approvals-with-workflows"></a>
 ### Подтверждение вызовов в workflow
 
-Ожидание подтверждения можно встроить в [workflow](workflows.md) с сохранением состояния. Сделайте первый вызов агента на одном из шагов, приостановите workflow через `run.WaitFor(...)` на время ожидания решения менеджера, которое может занять часы или дни. На следующем шаге возобновите работу агента с `ApprovalToken`. Тип `ai.Decisions` сериализуется в JSON, поэтому его можно передать напрямую через `workflow.Token[ai.Decisions]`:
+Ожидание подтверждения можно встроить в [workflow](workflows.md) с сохранением состояния. Сделайте первый вызов агента на одном из шагов и приостановите workflow через `run.WaitFor(...)` на время ожидания решения менеджера, которое может занять часы или дни. На следующем шаге возобновите работу агента с `ApprovalToken`. Тип `ai.Decisions` сериализуется в JSON, поэтому его можно передать напрямую через `workflow.Token[ai.Decisions]`:
 
 ```go
 type ProposeResult struct {
@@ -1521,7 +1561,7 @@ func ApproveRefund(r *web.Request) *web.Response {
 }
 ```
 
-Token ожидания служит идентификатором, а не секретом, поэтому защитите маршрут подтверждения [авторизацией](authorization.md) или [подписанным URL](urls.md#signed-urls). Когда `workflow.Resume` доставит решение, Laravel пробудит workflow, при replay возьмёт сохранённый результат `"propose"` без повторного вызова модели и выполнит `"complete"`, чтобы агент закончил обработку запроса. Если инструменты обращаются к `auth.ID(ctx)`, храните ID пользователя в структуре workflow и добавляйте его в контекст на каждом шаге через `auth.WithUser`.
+Token ожидания служит идентификатором, а не секретом, поэтому защитите маршрут подтверждения [авторизацией](authorization.md) или [подписанным URL](urls.md#signed-urls). Когда `workflow.Resume` доставит решение, Laravel пробудит workflow, при replay возьмёт сохранённый результат `"propose"` без повторного вызова модели и выполнит `"complete"`, чтобы агент закончил обработку запроса. Поскольку `issue_refund` проверяет права вошедшего пользователя, храните его ID в структуре workflow и добавляйте пользователя в контекст на каждом шаге через `auth.WithUser`.
 
 <a name="images"></a>
 ## Изображения
