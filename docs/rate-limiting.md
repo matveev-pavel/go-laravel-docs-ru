@@ -257,71 +257,13 @@ _, err := rate.Attempt(r, fmt.Sprintf("messages:%d", user.ID), rate.PerMinute(5)
 <a name="clearing-attempts"></a>
 ### Сброс счётчика попыток
 
-Иногда после успешного действия нужно сбросить лимит для клиента. Например, [`auth.AttemptThrottled`](authentication.md#throttling-login-attempts) сбрасывает счётчик для сочетания логина и сети клиента сразу после успешного входа.
-
-Чтобы задать своё сообщение для пользователей, достигших лимита, вызовите `rate.Attempt` перед `auth.Attempt`. Так одновременные запросы будут учитываться, пока Laravel проверяет пароли. После успешного входа вызовите `rate.Clear`:
+Иногда после успешного действия нужно сбросить лимит для клиента. Например, Laravel [ограничивает число попыток входа](authentication.md#throttling-login-attempts) и сбрасывает счётчик, если пароль верный. Чтобы сбросить лимит, заданный в своём коде, после успешного действия передайте в `rate.Clear` тот же ключ:
 
 ```go
-package sessions
-
-import (
-	"errors"
-	"strings"
-
-	"go.laravel.com/auth"
-	"go.laravel.com/rate"
-	"go.laravel.com/str"
-	"go.laravel.com/validation"
-	"go.laravel.com/validation/rule"
-	"go.laravel.com/web"
-)
-
-type Login struct {
-	Email    string `json:"email"`
-	Password string `json:"password"`
-}
-
-func (f *Login) Rules() validation.Rules {
-	return validation.For(f,
-		rule.Field(&f.Email, rule.Required, rule.Email),
-		rule.Field(&f.Password, rule.Required),
-	)
-}
-
-func Store(r *web.Request) *web.Response {
-	form, err := r.Validate[Login]()
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	limit := rate.PerMinute(5)
-
-	key := "login:" + strings.ToLower(str.ASCII(strings.TrimSpace(form.Email))) + "|" + r.IPNetwork()
-
-	if _, err := rate.Attempt(r, key, limit); err != nil {
-		if tooMany, ok := errors.AsType[*rate.TooManyAttemptsError](err); ok {
-			return web.Fail(tooMany.On(
-				"email",
-				"Please wait :seconds seconds before signing in again.",
-			))
-		}
-
-		return web.Fail(err)
-	}
-
-	if err := auth.Attempt(r, form.Email, form.Password, false); err != nil {
-		return web.Fail(err)
-	}
-
-	if err := rate.Clear(r, key); err != nil {
-		return web.Fail(err)
-	}
-
-	return auth.RedirectIntended("/dashboard")
+if err := rate.Clear(r, fmt.Sprintf("invitations:%d", user.ID)); err != nil {
+	return web.Fail(err)
 }
 ```
-
-Если показать страницу с кодом `429`, она заменит форму входа, и пользователь потеряет введённые данные. Поэтому обработчик вызывает у ошибки метод `On`, который превращает её в ошибку валидации для поля `email`. Laravel возвращает пользователя к форме, сохранив введённые данные, и показывает сообщение, в котором вместо `:seconds` подставлено время ожидания, округлённое вверх до целых секунд.
 
 <a name="counting-only-some-attempts"></a>
 ### Выборочный учёт попыток

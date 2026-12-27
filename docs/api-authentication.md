@@ -246,7 +246,9 @@ route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
 })
 ```
 
-Если у token нет нужного разрешения, Laravel возвращает ответ с кодом `403`. Проверить отдельное разрешение у аутентифицированного пользователя можно через `auth.TokenCan(r, ...)` (а у конкретного пользователя — через `auth.TokenCanFor(ctx, user, ...)`). Для просмотра текущего token используйте `auth.CurrentToken(r)`:
+Если у token нет нужного разрешения, Laravel возвращает ответ с кодом `403`. В заголовке `WWW-Authenticate` этого ответа указаны разрешения, которые нужны для маршрута, например `Bearer error="insufficient_scope", scope="orders:read"`. Неаутентифицированные пользователи при обращении к маршруту с обязательными разрешениями получают ответ с кодом `401`, в заголовке `WWW-Authenticate` которого указаны те же разрешения.
+
+Проверить отдельное разрешение у аутентифицированного пользователя можно через `auth.TokenCan(r, ...)` (или у конкретного пользователя через `auth.TokenCanFor(ctx, user, ...)`), а изучить текущий token — через `auth.CurrentToken(r)`:
 
 ```go
 if auth.TokenCan(r, "orders:create") {
@@ -329,19 +331,22 @@ func Schedule(ctx context.Context, s *schedule.Schedule) {
 <a name="mobile-apps"></a>
 ## Аутентификация в мобильных приложениях
 
-Чтобы пользователям не приходилось копировать token на телефон, можно предложить им вход по адресу электронной почты и паролю. Сначала зарегистрируйте в `routes/api.go` маршрут входа [с ограничением частоты запросов](rate-limiting.md), за пределами маршрутов, защищённых `auth.Authenticate`:
+Чтобы пользователям не приходилось копировать token на телефон, можно предложить им вход по адресу электронной почты и паролю. Зарегистрируйте в `routes/api.go` маршрут входа за пределами маршрутов, защищённых `auth.Authenticate`; Laravel сам [ограничивает число попыток ввода пароля](authentication.md#throttling-login-attempts):
 
 ```go
-route.Post("/tokens", tokens.Store).Middleware(middleware.ThrottlePerMinute(5))
+route.Post("/tokens", tokens.Store)
 ```
 
-В обработчике `tokens.Store` проверяйте учётные данные через `auth.Validate` без запуска сессии. Приложение также должно отправить имя, по которому пользователь узнает устройство на странице настроек, например «iPhone Тейлора»:
+Приложение также должно отправить имя, по которому пользователь узнает устройство на странице настроек, например «iPhone Тейлора».
+
+`auth.Validate` проверяет только адрес электронной почты и пароль, поэтому, если ваше приложение поддерживает [двухфакторную аутентификацию](two-factor-authentication.md), добавьте необязательное поле `Code`. Если пользователь включил двухфакторную аутентификацию, а в запросе нет кода, верните `{"two_factor": true}`. Тогда приложение сможет запросить код из приложения-аутентификатора или код восстановления и повторить запрос с полем `code`. Проверьте этот код через `auth.VerifyTwoFactor(r, user, form.Code)`:
 
 ```go
 type Login struct {
-	Email      string `json:"email"`
+	Email      string `json:"email" transform:"lowercase"`
 	Password   string `json:"password"`
 	DeviceName string `json:"device_name"`
+	Code       string `json:"code"`
 }
 
 func (f *Login) Rules() validation.Rules {
@@ -366,6 +371,16 @@ func Store(r *web.Request) *web.Response {
 		return web.Invalid("email", "These credentials do not match our records.")
 	}
 
+	if auth.HasTwoFactor(user) {
+		if form.Code == "" {
+			return web.JSON(map[string]bool{"two_factor": true})
+		}
+
+		if _, err := auth.VerifyTwoFactor(r, user, form.Code); err != nil {
+			return web.Fail(err)
+		}
+	}
+
 	token, err := auth.CreateToken(r, user, form.DeviceName)
 	if err != nil {
 		return web.Fail(err)
@@ -375,7 +390,7 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-Если учётные данные неверны, Laravel возвращает ответ с кодом `422` и ошибкой валидации. Иначе приложение должно сохранить token в защищённом хранилище устройства и отправлять его в последующих запросах как [token типа Bearer](#protecting-routes).
+`auth.VerifyTwoFactor` проверяет и коды из приложения-аутентификатора, и коды восстановления, помечает код как использованный и ограничивает число попыток пятью в минуту, как и при проверке кода в веб-интерфейсе. При неверных учётных данных или неверном коде Laravel возвращает ошибку валидации с кодом `422`, а при превышении лимита попыток — ответ с кодом `429`. Получив token, приложение должно сохранить его в защищённом хранилище устройства и отправлять его в последующих запросах как [token типа Bearer](#protecting-routes).
 
 <a name="logging-out"></a>
 ### Выход из аккаунта

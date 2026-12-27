@@ -19,11 +19,14 @@
 - [Выход из системы](#logging-out)
     - [Выход на текущем устройстве](#logging-out-the-current-device)
     - [Выход на других устройствах](#logging-out-other-devices)
+- [Подтверждение пароля](#password-confirmation)
 - [Смена пароля](#changing-a-password)
 - [Аутентификация без сохранения состояния](#stateless-authentication)
     - [Резервные guard](#fallback-guards)
     - [Необязательная аутентификация](#optional-authentication)
 - [События](#events)
+    - [Отправка события `Registered`](#dispatching-the-registered-event)
+    - [Payload событий и поведение listener](#event-payloads-and-listener-behavior)
 - [Тестирование](#testing)
 
 <a name="introduction"></a>
@@ -158,13 +161,13 @@ type Users struct {
 func (Users) Find(ctx context.Context, id string) (*User, error) {
 	user, err := model.Query[User]().WhereNull("suspended_at").Find(ctx, id)
 
-	return auth.Found(&user, err)
+	return &user, err
 }
 
 func (Users) FindForLogin(ctx context.Context, email string) (*User, error) {
 	user, err := model.Query[User]().WhereNull("suspended_at").WhereEq("email", email).First(ctx)
 
-	return auth.Found(&user, err)
+	return &user, err
 }
 
 func (u Users) FindByEmail(ctx context.Context, email string) (*User, error) {
@@ -180,6 +183,22 @@ Users: []laravel.UserProvider{laravel.Users[models.User](models.Users{})},
 
 Теперь Laravel использует ваш тип везде, где ищет пользователя: при входе через `auth.Session`, на маршрутах с аутентификацией через [guard для запросов](#stateless-authentication), при [сбросе пароля](passwords.md) и [подтверждении адреса электронной почты](verification.md). Если заблокированный пользователь уже вошёл в систему, Laravel завершит его сессию при следующем запросе.
 
+Если запрос к базе данных не нашёл ни одной строки, верните полученную ошибку как есть. Laravel будет считать, что пользователь не найден. Чтобы отказать пользователю, которого запрос нашёл, верните `auth.ErrUserNotFound`. Например, в этой версии `Find` вместо проверки столбца вызывается метод модели `Suspended`:
+
+```go
+func (Users) Find(ctx context.Context, id string) (*User, error) {
+	user, err := model.Find[User](ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if user.Suspended() {
+		return nil, auth.ErrUserNotFound
+	}
+
+	return &user, nil
+}
+```
+
 <a name="naming-pages"></a>
 ### Имена маршрутов
 
@@ -189,7 +208,9 @@ Laravel нужно знать, какие маршруты обслуживаю�
 | --- | --- | --- |
 | `login` | Страница входа | Гостей перенаправляет [`Authenticate`](#redirecting-guests) |
 | `dashboard`, а при его отсутствии `home` | Главная страница вошедшего пользователя | Вошедших пользователей перенаправляет [`RedirectIfAuthenticated`](#pages-for-guests-only) |
+| `password.confirm` | Форма подтверждения текущего пароля | Перенаправляет [`RequirePassword`](#password-confirmation) |
 | `password.reset` | Форма для установки нового пароля | По ссылке из [письма для сброса пароля](passwords.md#sending-reset-links) |
+| `two-factor.challenge` | Форма ввода кода двухфакторной аутентификации | Перенаправляют [`Attempt`](#attempting-a-login) и [`LoginWithTwoFactor`](two-factor-authentication.md#challenging-users-at-login) |
 | `verification.notice` | Страница с просьбой подтвердить адрес электронной почты | Перенаправляет [`RequireVerifiedEmail`](verification.md#requiring-a-verified-email) |
 | `verification.verify` | Обработчик, который подтверждает адрес электронной почты | По ссылке из [письма для подтверждения адреса](verification.md#sending-verification-links) |
 
@@ -259,7 +280,7 @@ Laravel хеширует пароли с помощью bcrypt. Если уве�
 <a name="throttling-login-attempts"></a>
 ### Ограничение частоты попыток входа
 
-Чтобы ограничить частоту попыток входа, используйте `auth.AttemptThrottled` вместо `auth.Attempt`. Последним аргументом передайте [лимит частоты](rate-limiting.md#limiting-your-own-code). Например, этот обработчик разрешает пять попыток в минуту для каждого адреса электронной почты при входе из одной и той же клиентской сети. Laravel считает попытки по IPv4-адресу или по сети IPv6 с префиксом `/64`:
+Чтобы затруднить подбор пароля, `auth.Attempt` и `auth.Validate` разрешают пять попыток в минуту для каждого логина из одной и той же [клиентской сети](middleware.md#trusting-proxies). Laravel считает попытки по IPv4-адресу или по сети IPv6 с префиксом `/64`. Чтобы изменить лимит для формы входа, вызовите `auth.AttemptThrottled`:
 
 ```go
 package sessions
@@ -281,7 +302,7 @@ func Store(r *web.Request) *web.Response {
 		form.Email,
 		form.Password,
 		form.Remember,
-		rate.PerMinute(5),
+		rate.PerMinute(3),
 	)
 	if err != nil {
 		return web.Fail(err)
@@ -291,9 +312,11 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-Laravel считает каждую попытку до проверки пароля и сбрасывает счётчик при успешном входе. Регистр букв, диакритические знаки и пробелы по краям логина на подсчёт не влияют, но ваш провайдер пользователей получает логин в том виде, в каком вы его передали. Если пользователь исчерпал лимит, при следующей попытке у поля логина появится сообщение об ошибке валидации. В нём будет указано, сколько секунд нужно подождать.
+Laravel считает каждую попытку до проверки пароля и сбрасывает счётчик, если пароль совпал. Когда пользователь исчерпывает лимит, Laravel возвращает его к форме и показывает у поля логина, сколько секунд нужно подождать. Клиенты, ожидающие JSON, получают то же сообщение с кодом `429`. В этом примере каждые 20 секунд восстанавливается одна попытка.
 
-Чтобы задать свой ключ для ограничения частоты или своё сообщение об ошибке, используйте `auth.Attempt` вместе с [`rate.Attempt` и `rate.Clear`](rate-limiting.md#clearing-attempts).
+Лимит не учитывает регистр, диакритические знаки и пробельные символы в начале и конце адреса электронной почты или имени пользователя. Если приложение работает на нескольких серверах, используйте [общий cache](rate-limiting.md#cache-configuration), чтобы лимит действовал на все серверы сразу.
+
+Если пользователь включил [двухфакторную аутентификацию](two-factor-authentication.md), тот же обработчик перенаправит его на страницу ввода кода, прежде чем Laravel выполнит вход. У кодов двухфакторной аутентификации свой лимит попыток, поэтому новая попытка входа не позволит злоумышленнику проверить больше кодов.
 
 <a name="remembering-users"></a>
 ### Запоминание пользователя
@@ -327,7 +350,7 @@ Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 <a name="logging-in-a-user-you-already-have"></a>
 ### Вход для уже известного пользователя
 
-Чтобы выполнить вход без проверки пароля, передайте пользователя в `auth.Login`. Последний аргумент определяет, нужно ли запоминать пользователя. Например, обработчик регистрации может создать учётную запись, отправить [событие `Registered`](#events), а затем выполнить вход для нового пользователя:
+Только что зарегистрированного пользователя можно сразу впустить в систему. Для этого передайте его в `auth.Login`. Функция выполнит вход без запроса пароля и кода двухфакторной аутентификации. Последний аргумент определяет, нужно ли запоминать пользователя. Например, обработчик регистрации может создать учётную запись, отправить [событие `Registered`](#events), а затем выполнить вход для нового пользователя:
 
 ```go
 package registrations
@@ -393,9 +416,11 @@ PostgreSQL и SQLite сравнивают текст с учётом регис�
 <a name="handling-a-failed-login-yourself"></a>
 ### Самостоятельная обработка неудачного входа
 
-Чтобы самостоятельно обработать неудачный вход, вызовите `auth.Validate` и `auth.Login` по отдельности. Если адрес электронной почты и пароль совпадают, `Validate` возвращает пользователя без входа в систему, а если совпадения нет, возвращает nil. Только `auth.Attempt` и `auth.AttemptThrottled` отправляют событие `LoginFailed`.
+Чтобы самостоятельно обработать неудачный вход, вызовите `auth.Validate` перед входом пользователя в систему. Если адрес электронной почты и пароль совпадают, `Validate` возвращает пользователя. Если совпадения нет, функция возвращает `nil`. Сама она не выполняет вход. Только `auth.Attempt` и `auth.AttemptThrottled` отправляют событие `LoginFailed`.
 
-Допустим, в таблице `users` есть столбец `suspended_at`, допускающий NULL. В модели `User` ему соответствует поле `SuspendedAt *time.Time`. Этот обработчик формы `Login` [из примера выше](#attempting-a-login) записывает в log неудачные попытки и сообщает заблокированным пользователям, почему они не могут войти:
+Функция `auth.Login` сразу выполняет вход, поэтому вызовите `auth.LoginWithTwoFactor`, чтобы запросить код, если пользователь включил [двухфакторную аутентификацию](two-factor-authentication.md).
+
+Допустим, в таблице `users` есть столбец `suspended_at`, допускающий NULL. В модели `User` ему соответствует поле `SuspendedAt *time.Time`. Этот обработчик формы `Login` [из примера выше](#attempting-a-login) записывает в log неудачные попытки и сообщает пользователям, почему их учётная запись заблокирована:
 
 ```go
 import (
@@ -426,7 +451,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Invalid("email", "This account has been suspended.")
 	}
 
-	if err := auth.Login(r, user, form.Remember); err != nil {
+	if err := auth.LoginWithTwoFactor(r, user, form.Remember); err != nil {
 		return web.Fail(err)
 	}
 
@@ -623,7 +648,7 @@ if err := auth.LogoutCurrentDevice(r); err != nil {
 <a name="logging-out-other-devices"></a>
 ### Выход на других устройствах
 
-Пользователь, который остался в системе на общем компьютере, может захотеть завершить ту сессию со своего устройства. Чтобы завершить остальные сессии пользователя и сохранить сессию на текущем устройстве, проверьте его текущий пароль и передайте его в `auth.UpdatePassword`:
+Если пользователь забыл выйти из системы на общем компьютере, он может завершить остальные сессии с текущего устройства. Запросите его текущий пароль и передайте его в `auth.LogoutOtherDevices`:
 
 ```go
 import (
@@ -638,8 +663,12 @@ type LogoutOtherDevices struct {
 	Password string `json:"password"`
 }
 
+func (LogoutOtherDevices) Authorize(r *web.Request) error {
+	return auth.Authenticated(r)
+}
+
 func (f *LogoutOtherDevices) Rules() validation.Rules {
-	return validation.For(f, rule.Field(&f.Password, rule.Required, auth.CurrentPassword))
+	return validation.For(f, rule.Field(&f.Password, rule.Required))
 }
 
 func LogoutOthers(r *web.Request) *web.Response {
@@ -648,7 +677,7 @@ func LogoutOthers(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if err := auth.UpdatePassword(r, form.Password); err != nil {
+	if err := auth.LogoutOtherDevices(r, form.Password); err != nil {
 		return web.Fail(err)
 	}
 
@@ -658,9 +687,76 @@ func LogoutOthers(r *web.Request) *web.Response {
 }
 ```
 
-Правило [`auth.CurrentPassword`](validation.md#current-password) отклоняет форму, если значение поля не совпадает с паролем вошедшего пользователя.
+Если пароль неверен, Laravel возвращает ошибку валидации для поля `password`. Если пароль верен, Laravel делает недействительными остальные сессии пользователя и его cookie «Запомнить меня» на других устройствах. [Персональные token доступа](api-authentication.md) при этом остаются действительными.
 
-Внутри Laravel хранит подписанный отпечаток хеша пароля пользователя в каждой сессии и в каждом cookie «Запомнить меня». При каждом запросе он проверяет этот отпечаток. Bcrypt при каждом хешировании создаёт новую случайную соль, поэтому `UpdatePassword` сохраняет другой хеш даже для того же пароля. Laravel передаёт новый отпечаток текущему устройству, и пользователь остаётся на нём в системе. При следующем запросе с любого другого устройства его сессия и cookie «Запомнить меня» не пройдут проверку, и пользователь выйдет из системы на этом устройстве.
+<a name="password-confirmation"></a>
+## Подтверждение пароля
+
+Некоторые действия требуют, чтобы пользователь сначала подтвердил пароль. Например, это может понадобиться для просмотра кодов восстановления, изменения настроек оплаты или удаления учётной записи. Чтобы защитить эти маршруты, подключите к ним `auth.RequirePassword` в `routes/web.go`. Саму форму подтверждения оставьте вне этой группы:
+
+```go
+route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
+	route.Get("/confirm-password", password.Show).Name("password.confirm")
+	route.Post("/confirm-password", password.Confirm).Middleware(middleware.ThrottlePerMinute(5))
+})
+
+route.Get("/settings/security", security.Show).Middleware(auth.RequirePassword{})
+```
+
+Middleware `auth.RequirePassword` перенаправляет гостей на страницу входа. Если вошедший пользователь не подтверждал пароль в последние три часа, Laravel перенаправляет его на маршрут с именем `password.confirm`. Если запрос предполагает ответ в JSON, Laravel возвращает код `423`.
+
+В `http/handlers/password/password.go` выведите форму с полем `password`. Когда пользователь отправит форму, вызовите `auth.ConfirmPassword` и перенаправьте его на страницу, которую он изначально запросил:
+
+```go
+package password
+
+import (
+	"go.laravel.com/auth"
+	"go.laravel.com/inertia"
+	"go.laravel.com/validation"
+	"go.laravel.com/validation/rule"
+	"go.laravel.com/web"
+)
+
+func Show(r *web.Request) *web.Response {
+	return inertia.Render("Auth/ConfirmPassword", inertia.Props{})
+}
+
+type ConfirmPassword struct {
+	Password string `json:"password"`
+}
+
+func (ConfirmPassword) Authorize(r *web.Request) error {
+	return auth.Authenticated(r)
+}
+
+func (f *ConfirmPassword) Rules() validation.Rules {
+	return validation.For(f, rule.Field(&f.Password, rule.Required))
+}
+
+func Confirm(r *web.Request) *web.Response {
+	form, err := r.Validate[ConfirmPassword]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if err := auth.ConfirmPassword(r, form.Password); err != nil {
+		return web.Fail(err)
+	}
+
+	return auth.RedirectIntendedRoute("dashboard")
+}
+```
+
+Если пароль неверен, Laravel возвращает ошибку валидации для поля `password`. Если пароль верен, Laravel сохраняет подтверждение в сессии. По умолчанию подтверждение действует три часа. Чтобы запрашивать его чаще, укажите другой срок, например `auth.RequirePassword{Within: 15 * time.Minute}`.
+
+Если срок подтверждения истечёт, пока пользователь заполняет форму, `auth.RedirectIntended` вернёт его к форме, если браузер передаёт в заголовке `Referer` адрес страницы вашего сайта. Иначе функция перенаправит его на указанный вами маршрут. Laravel не повторяет исходный запрос на отправку формы, поэтому пользователю придётся отправить её снова.
+
+В тесте добавьте вызов `PasswordConfirmed` после `ActingAs`, чтобы открыть защищённый маршрут без предварительной отправки формы подтверждения:
+
+```go
+client.ActingAs(&user).PasswordConfirmed().Get("/settings/security").AssertOK()
+```
 
 <a name="changing-a-password"></a>
 ## Смена пароля
@@ -716,7 +812,7 @@ func Update(r *web.Request) *web.Response {
 <a name="stateless-authentication"></a>
 ## Аутентификация без сохранения состояния
 
-Для большинства мобильных приложений и интеграций достаточно [персональных token доступа](api-authentication.md). Если ваше приложение уже выдаёт собственные учётные данные, можно написать guard для запросов. Это функция, которая проверяет входящий `*web.Request` и возвращает соответствующего пользователя или `nil`, если запрос не удалось аутентифицировать.
+Для большинства мобильных приложений и интеграций достаточно [персональных token доступа](api-authentication.md). Если ваше приложение уже выдаёт собственные учётные данные, можно написать guard для запросов. Это функция, которая проверяет входящий `*web.Request` и возвращает соответствующего пользователя или `auth.ErrUserNotFound`, если запрос не удалось аутентифицировать.
 
 Храните только хеш каждого token API. Тогда утечка базы данных не раскроет действующие token. Для длинного случайного token достаточно хеша SHA-256. По нему база данных может найти строку, а по хешу bcrypt такой поиск невозможен. Допустим, в таблице `users` есть столбец `api_token`, в котором хранится хеш SHA-256. Этот guard из файла `handlers/apitokens/apitokens.go` читает token API из заголовка `Authorization: Bearer`:
 
@@ -737,13 +833,13 @@ import (
 func User(r *web.Request) (*models.User, error) {
 	token := r.BearerToken()
 	if token == "" {
-		return nil, nil
+		return nil, auth.ErrUserNotFound
 	}
 	sum := sha256.Sum256([]byte(token))
 
 	user, err := model.Query[models.User]().WhereEq("api_token", hex.EncodeToString(sum[:])).First(r)
 
-	return auth.Found(&user, err)
+	return &user, err
 }
 ```
 
@@ -755,7 +851,7 @@ func API(route *routing.Router, cfg *config.Config) {
 }
 ```
 
-Если guard возвращает nil, ответ будет таким же, как у `Authenticate` для гостя: на маршруте API это код `401`. В противном случае в ваших обработчиках `r.User`, `auth.Can` и остальные функции работают с пользователем, которого вернул guard:
+Если guard не находит пользователя, ответ будет таким же, как у `Authenticate` для гостя: на маршруте API это код `401`. В противном случае в ваших обработчиках `r.User`, `auth.Can` и остальные функции работают с пользователем, которого вернул guard:
 
 ```go
 func Me(r *web.Request) *web.Response {
@@ -828,21 +924,49 @@ var All = []laravel.Listener{
 
 | Событие | Когда отправляется |
 | --- | --- |
-| `Registered[U]` | Ваш [обработчик регистрации](#logging-in-a-user-you-already-have) отправляет событие после создания учётной записи. |
-| `LoginThrottled` | `AttemptThrottled` отклоняет попытку до проверки учётных данных. |
 | `AttemptingLogin` | `Attempt` или `AttemptThrottled` готовится проверить учётные данные. |
-| `CredentialsValidated[U]` | Учётные данные прошли проверку при попытке входа или при вызове `Validate`. Событие отправляется до входа. |
-| `LoginFailed[U]` | Вход не удался из-за неверных учётных данных. Если ни одна учётная запись не соответствует логину, `User` равен nil. |
-| `LoggedIn[U]` | Попытка входа завершилась успешно, вы вызвали `Login`, или пользователь снова вошёл по cookie «Запомнить меня». |
-| `UserAuthenticated[U]` | При обработке запроса Laravel загружает пользователя из сессии или по персональному token доступа, либо пользователь входит через `Login`, `Attempt` или `AttemptThrottled`. |
-| `LoggedOut[U]` | `Logout` выводит пользователя из системы. |
-| `CurrentDeviceLoggedOut[U]` | `LogoutCurrentDevice` выводит пользователя из системы, или смена пароля на другом устройстве делает эту сессию недействительной. |
-| `OtherDevicesLoggedOut[U]` | `UpdatePassword` выводит пользователя из системы на других устройствах. |
-| `PasswordResetLinkSent[U]` | Laravel ставит письмо для сброса пароля в queue, или ваш код отправки завершается без ошибок. |
-| `PasswordReset[U]` | `ResetPassword` использует действительный token сброса, чтобы сменить пароль. |
+| `CredentialsValidated[U]` | `Attempt`, `AttemptThrottled` или `Validate` подтверждает, что учётные данные верны. Событие отправляется до входа. |
+| `CurrentDeviceLoggedOut[U]` | `LogoutCurrentDevice` выполняет выход пользователя. |
 | `EmailVerified[U]` | `VerifyEmail` подтверждает ранее не подтверждённый адрес электронной почты. |
+| `LoggedIn[U]` | `Login`, `LoginWithTwoFactor`, `Attempt` или `AttemptThrottled` выполняет вход пользователя, либо пользователь снова входит по cookie «Запомнить меня». |
+| `LoggedOut[U]` | `Logout` выводит пользователя из системы. |
+| `LoginFailed[U]` | Вызов `Attempt` или `AttemptThrottled` завершается неудачей из-за неверных учётных данных. |
+| `LoginThrottled` | При проверке пароля превышен лимит попыток входа. |
+| `OtherDevicesLoggedOut[U]` | `LogoutOtherDevices` или `UpdatePassword` выводит пользователя из системы на других устройствах. |
+| `PasswordReset[U]` | `ResetPassword` сбрасывает пароль по действительному token. |
+| `PasswordResetLinkSent[U]` | Laravel ставит письмо для сброса пароля в queue, или ваш код отправки завершается без ошибок. |
+| `PasswordUpdated[U]` | `UpdatePassword` меняет пароль. |
+| `RecoveryCodesGenerated[U]` | Laravel создаёт набор кодов восстановления при настройке двухфакторной аутентификации или заменяет этот набор. |
+| `RecoveryCodeUsed[U]` | Пользователь завершает вход с помощью кода восстановления. Поле `Remaining` показывает, сколько кодов осталось. |
+| `Registered[U]` | Ваш обработчик регистрации отправляет это событие после создания учётной записи. |
+| `TwoFactorChallenged[U]` | Для входа требуется второй фактор. |
+| `TwoFactorDisabled[U]` | Пользователь удаляет привязку к приложению-аутентификатору. |
+| `TwoFactorEnabled[U]` | Пользователь подтверждает настройку двухфакторной аутентификации. |
+| `TwoFactorFailed[U]` | При входе Laravel отклоняет неверный или уже использованный код. |
+| `TwoFactorThrottled[U]` | Пользователь превышает лимит попыток ввода кода при входе или настройке двухфакторной аутентификации. |
+| `UserAuthenticated[U]` | При обработке запроса Laravel загружает пользователя из сессии или по персональному token доступа, либо пользователь входит через `Login`, `Attempt` или `AttemptThrottled`. |
 
-Когда Laravel отправляет событие аутентификации автоматически, он сообщает об ошибках и паниках в listener, не прерывая аутентификацию. Для событий, которые вы отправляете сами, например `Registered`, действуют обычные [правила обработки ошибок](events.md#failures).
+<a name="dispatching-the-registered-event"></a>
+### Отправка события `Registered`
+
+Ваше приложение определяет, в какой момент считать пользователя зарегистрированным. В [обработчике регистрации](#logging-in-a-user-you-already-have) отправьте событие `Registered` после создания пользователя и до вызова `auth.Login`. Для событий, которые Laravel отправляет при аутентификации, ошибки из listener не возвращаются в ваш обработчик. Если вы [отправляете событие сами](events.md), обработчик получает эти ошибки:
+
+```go
+if err := event.Dispatch(r, auth.Registered[models.User]{User: user}); err != nil {
+	return web.Fail(err)
+}
+```
+
+<a name="event-payloads-and-listener-behavior"></a>
+### Payload событий и поведение listener
+
+Несколько событий передают вместе с пользователем дополнительные поля, которые пригодятся в listener для записи входов в log и аудита безопасности:
+
+- Событие `LoggedIn` содержит поле `e.Remember`. Оно равно `true` и когда пользователь устанавливает флажок «Запомнить меня» при входе, и когда cookie «Запомнить меня» позволяет ему войти снова. Чтобы различить эти случаи, проверьте запрос через [`auth.ViaRemember`](#remembering-users). Если пользователь включил [двухфакторную аутентификацию](two-factor-authentication.md), событие `CredentialsValidated` отправляется после успешной проверки пароля. Чтобы записать завершённый вход, дождитесь `LoggedIn`.
+- В событиях `AttemptingLogin`, `LoginFailed` и `LoginThrottled` поле `e.Login` содержит введённый адрес электронной почты или имя пользователя. Пароль в него никогда не попадает. В `LoginFailed` также есть поле `e.User` (`nil`, если подходящий пользователь не найден). Если попытка отклонена по лимиту, Laravel отправляет `LoginThrottled` с полями `e.IP` и `e.RetryAfter` вместо `AttemptingLogin` и `LoginFailed`.
+- Событие `TwoFactorThrottled` содержит поля `e.User` и `e.RetryAfter`. Второе показывает, сколько нужно подождать до следующей попытки. Если попытка отклонена по лимиту, Laravel не проверяет код и не отправляет событие `TwoFactorFailed`.
+
+Laravel [сообщает](errors.md#reporting-errors) об ошибках в listener и продолжает аутентификацию, даже если listener выполняются [после commit транзакции](events.md#database-transactions). При откате транзакции Laravel отбрасывает события, которые ещё ждут отправки. При аутентификации через [guard для запросов](#stateless-authentication) или вызове `ActingAs` в тесте события входа не отправляются.
 
 <a name="testing"></a>
 ## Тестирование
@@ -890,3 +1014,14 @@ func TestUsersCanLogIn(t *testing.T) {
 
 > [!NOTE]
 > Assertion для аутентификации читают сессию, а `ActingAs` выполняет вход без неё. В этих assertion запрос, отправленный через `ActingAs`, считается запросом от гостя, если только обработчик сам не выполнит вход пользователя.
+
+Чтобы проверить маршрут, защищённый [`auth.RequirePassword`](#password-confirmation), без предварительной отправки формы подтверждения, добавьте вызов `PasswordConfirmed` после `ActingAs`:
+
+```go
+func TestUsersCanViewSecuritySettings(t *testing.T) {
+	client := tests.New(t)
+	user := client.Create(factories.User)
+
+	client.ActingAs(&user).PasswordConfirmed().Get("/settings/security").AssertOK()
+}
+```

@@ -172,7 +172,7 @@ func ResetPassword(r *web.Request) *web.Response {
 <a name="logging-the-user-in-after-a-reset"></a>
 ### Вход после сброса пароля
 
-`ResetPassword` не выполняет вход пользователя. Чтобы выполнить вход сразу, без перенаправления на страницу входа, передайте в `auth.Login` пользователя, которого вернёт `ResetPassword`:
+`ResetPassword` не выполняет вход пользователя. Чтобы выполнить вход сразу, без перенаправления на страницу входа, передайте в `auth.LoginWithTwoFactor` пользователя, которого вернёт `ResetPassword`. При этом пользователям, которые включили [двухфакторную аутентификацию](two-factor-authentication.md), по-прежнему нужно будет ввести код:
 
 ```go
 func ResetPassword(r *web.Request) *web.Response {
@@ -186,7 +186,7 @@ func ResetPassword(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if err := auth.Login(r, user, false); err != nil {
+	if err := auth.LoginWithTwoFactor(r, user, false); err != nil {
 		return web.Fail(err)
 	}
 

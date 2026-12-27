@@ -276,15 +276,15 @@ func SyncRepositories(r *web.Request) *web.Response {
 <a name="encrypted-lists-and-structs"></a>
 ### Списки и структуры
 
-Чтобы зашифровать список или map, объявите поле с типом `Encrypted`, указав slice или map как аргумент типа. Например, используйте `crypt.Encrypted[[]string]` или `crypt.Encrypted[map[string]string]`. Laravel преобразует значение в JSON и зашифрует результат. В этом поле хранятся коды восстановления двухфакторной аутентификации пользователя.
+Чтобы зашифровать список или map, объявите поле с типом `Encrypted`, указав slice или map как аргумент типа. Например, используйте `crypt.Encrypted[[]string]` или `crypt.Encrypted[map[string]string]`. Laravel преобразует значение в JSON и зашифрует результат. Так, в модели `User` можно хранить список номеров телефонов для экстренной связи:
 
 ```go
-RecoveryCodes *crypt.Encrypted[[]string] `json:"-"`
+EmergencyNumbers *crypt.Encrypted[[]string] `json:"-"`
 ```
 
-При создании или обновлении передавайте незашифрованный slice, как в примере `db.Values{"recovery_codes": codes}`. После загрузки модели он доступен через `Value` этого поля, так что число кодов можно узнать с помощью `len(user.RecoveryCodes.Value)`.
+При создании или обновлении передавайте незашифрованный slice, как в примере `db.Values{"emergency_numbers": numbers}`. После загрузки модели он доступен через `Value` этого поля, так что число номеров можно узнать с помощью `len(user.EmergencyNumbers.Value)`.
 
-Чтобы зашифровать свою структуру, добавьте к её полям теги `json`, как для столбца JSON. В этом примере проект хранит URL и секрет для подписи webhook, который проект вызывает после каждого deploy.
+Чтобы зашифровать свою структуру, добавьте к её полям теги `json`, как для столбца JSON. В этом примере проект хранит URL webhook, который он вызывает после каждого deploy, и секрет для его подписи.
 
 ```go
 package models

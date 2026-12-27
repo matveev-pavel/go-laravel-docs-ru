@@ -30,6 +30,7 @@
     - [Передача потоков через broadcasting](#broadcasting-streams)
 - [Хранение диалогов](#storing-conversations)
     - [Управление диалогами](#managing-conversations)
+    - [Вложения в сохранённых диалогах](#attachments-in-stored-conversations)
     - [Ограничение числа загружаемых сообщений](#limiting-loaded-messages)
     - [Удаление старых диалогов](#pruning-old-conversations)
     - [Добавление метаданных](#attaching-metadata)
@@ -885,6 +886,11 @@ err = ai.Conversations().Delete(r, convID, owner)
 
 Аргумент `owner` у `Find`, `Messages`, `RecentMessages` и `Delete` необязателен. Если передать `ai.Owner`, Laravel проверит владельца и вернёт `*ai.ConversationNotFoundError` (`404 Not Found`), если диалог принадлежит другому пользователю. Без этого аргумента инструменты администрирования или фоновые job могут найти или удалить диалог по одному лишь ID.
 
+<a name="attachments-in-stored-conversations"></a>
+### Вложения в сохранённых диалогах
+
+Если к сообщению [прикреплены файлы](#attachments) с диска хранилища или по локальному пути, Laravel сохраняет ссылку на каждый файл и при следующих обращениях к агенту читает его заново. Храните файлы, пока диалог может продолжиться. Если файл удалён, Laravel сообщает модели, что вложение больше недоступно, и продолжает диалог. Загруженные файлы Laravel сохраняет в базе данных вместе с сообщением. Если файл большой, сначала [сохраните его в хранилище](filesystem.md), а затем прикрепите через `ai.FromStorage`.
+
 <a name="limiting-loaded-messages"></a>
 ### Ограничение числа загружаемых сообщений
 
@@ -961,7 +967,7 @@ res, err := agents.SupportCoach.Prompt(question).
 <a name="structured-output"></a>
 ## Структурированный вывод
 
-Если приложению вместо текста нужны типизированные данные, вызовите `.Output[T]()` в определении агента или в промпте. Laravel строит схему JSON по тегам структуры `T`, отправляет провайдеру строгие ограничения схемы, проверяет по ним исходный JSON ответа и декодирует его в `res.Output`:
+Если приложению вместо текста нужны типизированные данные, вызовите `.Output[T]()` в определении агента или в промпте. Laravel строит схему JSON по тегам структуры `T` и отправляет её провайдеру. Laravel проверяет, соответствует ли ответ в формате JSON этой схеме, и затем декодирует его в `res.Output`:
 
 ```go
 type TicketTriage struct {
@@ -1760,7 +1766,7 @@ audio, err := ai.Audio("Breaking news from the studio.").
 <a name="storing-audio"></a>
 ### Хранение аудио
 
-Сохраняйте сгенерированное аудио на [диски хранилища](filesystem.md) приложения через `.Store(ctx, directory, opts...)` или `.StoreAs(ctx, directory, name, opts...)`. Передайте `ai.Disk(...)`, чтобы записать файл на именованный диск, например `public` или `s3`. Если в `name` нет расширения файла, Laravel автоматически добавит `.mp3` или `.wav` по MIME-типу аудио. Расширение можно узнать через `audio.Extension()`:
+Сохраняйте сгенерированное аудио на [диски хранилища](filesystem.md) приложения через `.Store(ctx, directory, opts...)` или `.StoreAs(ctx, directory, name, opts...)`. Передайте `ai.Disk(...)`, чтобы записать файл на именованный диск, например `public` или `s3`. Если в `name` нет расширения файла, Laravel выбирает его по MIME-типу аудио. Расширение можно узнать через `audio.Extension()`:
 
 ```go
 audio, err := ai.Audio("Thanks for subscribing.").Female().Run(r)

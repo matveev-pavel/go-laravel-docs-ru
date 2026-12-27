@@ -161,7 +161,7 @@ cfg.Queue.Connections["redis"] = redisQueue
 
 | Переменная | Описание | По умолчанию |
 | --- | --- | --- |
-| `AWS_DEFAULT_REGION` | Регион AWS | [Регион, который определяет AWS](filesystem.md#aws-credentials), например по `AWS_REGION` |
+| `SQS_REGION` | Регион AWS для ваших queue | Значение `AWS_DEFAULT_REGION`, а если оно не задано — [регион, который определяет AWS](filesystem.md#aws-credentials), например по `AWS_REGION` |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | Учётные данные AWS | [Цепочка поиска учётных данных по умолчанию](filesystem.md#aws-credentials), например роль IAM контейнера |
 | `SQS_PREFIX` | Базовый URL для ваших queue (`https://sqs.us-east-1.amazonaws.com/123456789012`) | Поиск URL каждой queue по имени |
 | `SQS_SUFFIX` | Суффикс, который добавляется к имени каждой queue (`-production`) | Без суффикса |
