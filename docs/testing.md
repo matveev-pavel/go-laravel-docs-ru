@@ -928,7 +928,7 @@ if imported.FailedAt == nil {
 <a name="fakes"></a>
 ## Fake
 
-Чтобы в тестах не обращаться к внешним API, не отправлять настоящие письма и не запускать внешние процессы, используйте fake, которые предоставляет Laravel. Они записывают то, что отправило приложение, чтобы это можно было проверить. Сначала создайте клиент, а затем передайте его в `New` каждого нужного fake. Этот метод подключает fake к приложению клиента и возвращает его. После выполнения запроса проверьте, что было отправлено, с помощью assertion самого fake:
+Чтобы в тестах не обращаться к внешним API, не отправлять настоящие письма и не запускать внешние процессы, используйте fake, которые предоставляет Laravel. Они записывают то, что отправило приложение, чтобы это можно было проверить. Сначала создайте клиент, а затем передайте его в `New` каждого нужного fake. Эта функция подключает fake к приложению клиента и возвращает его. После выполнения запроса проверьте, что было отправлено, с помощью assertion самого fake:
 
 ```go
 func TestPlacingAnOrder(t *testing.T) {
@@ -952,8 +952,8 @@ func TestPlacingAnOrder(t *testing.T) {
 - [Уведомления](notifications.md#testing) (`notificationtest.New`)
 - [Процессы](processes.md#testing) (`processtest.New`)
 - [Queue](queues.md#faking-the-queue) (`queuetest.New`)
-- [Slack](slack.md#testing) (`slacktest.New`)
-- [SMS](sms.md#testing) (`smstest.New`)
+- [Slack](notifications.md#testing-slack-notifications) (`slacktest.New`)
+- [SMS](notifications.md#sending-a-text-without-a-notification) (`smstest.New`)
 
 Некоторые fake меняют то, что приложение читает при обработке запроса, а не то, что оно отправляет. Опция `laraveltest.FakeDisk("public")` заменяет [диски хранилища](filesystem.md#testing) временными каталогами, а `feature.Fake(client.Context(), features.NewAPI, true)` задаёт неизменное значение [feature flag](feature-flags.md#testing).
 

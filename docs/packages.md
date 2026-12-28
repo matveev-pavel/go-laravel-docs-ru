@@ -108,7 +108,8 @@ func (q *Quotes) Random() string {
 | `Errors` | Свои правила отправки сообщений об [ошибках](#errors) и формирования ответов на них | `Errors` |
 | `LogHandler` | [Обработчик log](#logging), который получает каждую запись | `LogHandler` |
 | `CacheStore`, `SessionStore`, `FeatureStore`, `WorkflowStore` | Свои хранилища (например, [хранилище cache](cache.md#cache-stores-of-your-own) или [хранилище сессий](session.md#session-stores-of-your-own)), которые приложение выбирает по имени | `CacheStores`, `SessionStores`, `FeatureStore`, `WorkflowStore` |
-| `Mailer`, `QueueConnection`, `NotificationChannels`, `SlackActions` | [Mailer](mail.md#writing-a-transport), [соединение для queue](queues.md#writing-a-driver), [каналы уведомлений](notifications.md#package-channels) или [действия Slack](slack.md#writing-actions) | `Mailers`, `QueueConnections`, `NotificationChannels`, `SlackActions` |
+| `StorageDriver` | Свой [драйвер хранилища](filesystem.md#custom-drivers) для дисков `config.CustomDisk` и вызовов `storage.Build` | `StorageDrivers` |
+| `Mailer`, `QueueConnection`, `NotificationChannels`, `SlackActions` | [Mailer](mail.md#writing-a-transport), [соединение для queue](queues.md#writing-a-driver), [каналы уведомлений](notifications.md#package-channels) или [действия Slack](notifications.md#writing-actions) | `Mailers`, `QueueConnections`, `NotificationChannels`, `SlackActions` |
 | `SearchEngine` | [Поисковый движок](search.md#custom-engines), который выбирают через `SEARCH_ENGINE` | `SearchEngines` |
 
 Если пакет добавляет хранилище, задайте ему имя, например `vault`. Приложение выбирает его той же настройкой, что и встроенные хранилища Laravel, например `CACHE_STORE=vault`.

@@ -280,8 +280,8 @@ LOG_LEVEL=debug
 | Метод, URL и статус (например, `GET https://api.example.com/rates 200`) | `debug` | Каждый завершённый [исходящий запрос](http-client.md#logging), включая `status` или `error`, а также `duration_ms` |
 | `cache hit`, `cache missed`, `cache written`, `cache forgotten` | `debug` | Каждый ключ, по которому [cache](cache.md#logging) читает, записывает или удаляет значение |
 | `mail sent` | `debug` | Каждое письмо, отправленное через [mailer](mail.md#tracing-and-logging), включая `mailer`, `id` и `mailable` |
-| `SMS sent` | `debug` | Каждое текстовое сообщение, переданное через отправителя [SMS](sms.md), включая `sender` и `id` |
-| `Slack message posted` | `debug` | Каждое опубликованное сообщение [Slack](slack.md), включая `route` |
+| `SMS sent` | `debug` | Каждое текстовое сообщение, переданное через отправителя [SMS](notifications.md#sms-notifications), включая `sender` и `id` |
+| `Slack message posted` | `debug` | Каждое опубликованное сообщение [Slack](notifications.md#slack-notifications), включая `route` |
 | `process finished` | `debug` | Каждый [процесс](processes.md), который запускает приложение, включая `program`, `exit_code` и `duration_ms` |
 | `query` | `debug` | Каждый запрос к [базе данных](database.md#logging-queries), включая `sql` и `duration_ms` |
 

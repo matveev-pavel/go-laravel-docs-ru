@@ -108,11 +108,11 @@ changelog := mail.Message{
 <a name="amazon-ses"></a>
 ### Amazon SES
 
-Для отправки через Amazon SES выберите mailer `ses` и укажите регион в `AWS_DEFAULT_REGION`. Если задать необязательную переменную `SES_CONFIGURATION_SET`, при отправке каждого письма будет использоваться указанный набор настроек:
+Для отправки через Amazon SES выберите mailer `ses`. Если вы подтвердили домен в регионе, отличном от указанного в `AWS_DEFAULT_REGION`, задайте этот регион в `SES_REGION`. Если задать необязательную переменную `SES_CONFIGURATION_SET`, при отправке каждого письма будет использоваться указанный набор настроек:
 
 ```ini
 MAIL_MAILER=ses
-AWS_DEFAULT_REGION=us-east-1
+SES_REGION=eu-west-1
 SES_CONFIGURATION_SET=transactional
 ```
 

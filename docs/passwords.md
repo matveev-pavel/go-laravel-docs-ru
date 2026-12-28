@@ -197,18 +197,20 @@ func ResetPassword(r *web.Request) *web.Response {
 <a name="checking-a-link-before-showing-the-form"></a>
 ### Проверка ссылки перед показом формы
 
-Пользователь может открыть просроченную или уже использованную ссылку. Чтобы предупредить его об этом до ввода нового пароля, вызовите `auth.ValidateResetToken` в обработчике страницы сброса. Функция возвращает соответствующего пользователя или `nil`. При этом проверка не считается использованием token для сброса:
+Пользователь может открыть просроченную или уже использованную ссылку. Чтобы предупредить его об этом до ввода нового пароля, вызовите `auth.ValidateResetToken` в обработчике страницы сброса. Функция возвращает соответствующего пользователя. При этом проверка не считается использованием token для сброса. Чтобы распознать недействительную ссылку, проверьте ошибку на соответствие `auth.ErrInvalidResetToken` с помощью `errors.Is`:
 
 ```go
+import "errors"
+
 func ShowResetPassword(r *web.Request) *web.Response {
 	token, email := r.PathValue("token"), r.URL.Query().Get("email")
 
-	user, err := auth.ValidateResetToken[models.User](r, email, token)
+	_, err := auth.ValidateResetToken[models.User](r, email, token)
+	if errors.Is(err, auth.ErrInvalidResetToken) {
+		return inertia.Render("auth/ResetLinkExpired")
+	}
 	if err != nil {
 		return web.Fail(err)
-	}
-	if user == nil {
-		return inertia.Render("auth/ResetLinkExpired")
 	}
 
 	return inertia.Render("auth/ResetPassword", inertia.Props{"token": token, "email": email})

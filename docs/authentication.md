@@ -275,7 +275,7 @@ func Store(r *web.Request) *web.Response {
 
 При успешном входе `Attempt` присваивает сессии новый ID и сохраняет в ней пользователя. `auth.RedirectIntendedRoute` перенаправляет пользователя на страницу, которую он пытался открыть до того, как [`Authenticate`](#redirecting-guests) отправил его на страницу входа. Если такой страницы нет, функция перенаправляет на переданный ей именованный маршрут (`auth.RedirectIntended` в этом случае использует строку с путём).
 
-Laravel хеширует пароли с помощью bcrypt. Если увеличить `BCRYPT_ROUNDS`, при следующем входе пользователя `Attempt` заново вычислит хеш его пароля с новым числом раундов. Подробнее см. [руководство по хешированию](hashing.md#determining-if-a-password-needs-to-be-rehashed).
+По умолчанию Laravel хеширует пароли с помощью bcrypt. Фреймворк также поддерживает Argon2i и Argon2id. Если сменить `HASH_DRIVER` или повысить сложность хеширования в настройках, при следующем входе пользователя `Attempt` заново вычислит хеш его пароля с новой конфигурацией. Подробнее см. [руководство по хешированию](hashing.md#determining-if-a-password-needs-to-be-rehashed).
 
 <a name="throttling-login-attempts"></a>
 ### Ограничение частоты попыток входа
@@ -416,7 +416,7 @@ PostgreSQL и SQLite сравнивают текст с учётом регис�
 <a name="handling-a-failed-login-yourself"></a>
 ### Самостоятельная обработка неудачного входа
 
-Чтобы самостоятельно обработать неудачный вход, вызовите `auth.Validate` перед входом пользователя в систему. Если адрес электронной почты и пароль совпадают, `Validate` возвращает пользователя. Если совпадения нет, функция возвращает `nil`. Сама она не выполняет вход. Только `auth.Attempt` и `auth.AttemptThrottled` отправляют событие `LoginFailed`.
+Чтобы самостоятельно обработать неудачный вход, вызовите `auth.Validate` перед входом пользователя в систему. При верных учётных данных `Validate` возвращает пользователя, не выполняя вход. Если адрес электронной почты или пароль неверен, ошибку `auth.ErrInvalidCredentials` можно распознать с помощью `errors.Is`. Только `auth.Attempt` и `auth.AttemptThrottled` отправляют событие `LoginFailed`.
 
 Функция `auth.Login` сразу выполняет вход, поэтому вызовите `auth.LoginWithTwoFactor`, чтобы запросить код, если пользователь включил [двухфакторную аутентификацию](two-factor-authentication.md).
 
@@ -424,6 +424,7 @@ PostgreSQL и SQLite сравнивают текст с учётом регис�
 
 ```go
 import (
+	"errors"
 	"log/slog"
 
 	"go.laravel.com/auth"
@@ -439,13 +440,11 @@ func Store(r *web.Request) *web.Response {
 	}
 
 	user, err := auth.Validate[models.User](r, form.Email, form.Password)
+	if errors.Is(err, auth.ErrInvalidCredentials) {
+		slog.InfoContext(r, "failed login", "email", form.Email)
+	}
 	if err != nil {
 		return web.Fail(err)
-	}
-	if user == nil {
-		slog.InfoContext(r, "failed login", "email", form.Email)
-
-		return web.Invalid("email", "These credentials do not match our records.")
 	}
 	if user.SuspendedAt != nil {
 		return web.Invalid("email", "This account has been suspended.")

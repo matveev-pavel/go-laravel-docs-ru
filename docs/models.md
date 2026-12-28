@@ -450,7 +450,7 @@ posts, err := model.Query[models.Post]().
 | --- | --- |
 | `WhereEq`, `WhereNe`, `WhereLt`, `WhereLe`, `WhereGt`, `WhereGe` | Сравнивается с `value` через `=`, `<>`, `<`, `<=`, `>` или `>=` |
 | `Where(column, operator, value)` | Сравнивается с `value` через `=`, `<>`, `<`, `<=`, `>`, `>=`, `like` или `not like` |
-| `WhereIn(column, values)`, `WhereNotIn` | Входит или не входит в slice либо результат [подзапроса](#comparing-with-subqueries). Пустому slice не соответствует ни одна строка |
+| `WhereIn(column, values)`, `WhereNotIn` | Входит или не входит в slice либо результат [подзапроса](#comparing-with-subqueries). При пустом slice условию `WhereIn` не соответствует ни одна строка, а условию `WhereNotIn` соответствуют все строки |
 | `WhereBetween(column, low, high)` | Находится между двумя значениями |
 | `WhereNull(column)`, `WhereNotNull` | Равно или не равно `NULL` |
 | `WhereLike(column, pattern, caseSensitive)` | Соответствует шаблону `like` (также доступны `OrWhereLike`, `WhereNotLike` и `OrWhereNotLike`) |
@@ -1002,7 +1002,7 @@ func Update(r *web.Request) *web.Response {
 }
 ```
 
-Функция `model.Update` сравнивает каждое переданное значение с текущим значением поля модели. Если изменений нет, она пропускает запрос, [hook `Updating`](#hooks) и [событие `Updated`](#events). Если строки больше нет, `Update` возвращает `*db.NotFoundError`.
+Если `values` пуст или содержит только поля типа [`validation.Sometimes`](#updating-only-the-fields-a-request-sends), которых не было в запросе, функция `model.Update` не выполняет запрос к базе данных, не вызывает [hook `Updating`](#hooks) и не отправляет [событие `Updated`](#events). Если строки больше нет, `Update` возвращает `*db.NotFoundError`.
 
 Как обновить несколько строк одним оператором, описано в разделе [Обновление нескольких строк](#updating-many-rows).
 

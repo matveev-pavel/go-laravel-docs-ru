@@ -23,6 +23,7 @@
     - [Загрузка файлов](#file-uploads)
 - [Удаление файлов](#deleting-files)
 - [Каталоги](#directories)
+- [Пользовательские драйверы](#custom-drivers)
 - [Тестирование](#testing)
 
 <a name="introduction"></a>
@@ -262,7 +263,7 @@ if err != nil {
 orders, err := imports.Get(ctx, "orders.csv")
 ```
 
-Laravel не обслуживает созданный таким способом локальный диск по HTTP. У него нет пути монтирования, поэтому он не может генерировать URL. Тем не менее с него можно [отдавать файлы на скачивание](#downloading-files). Созданный таким способом диск S3 или Laravel Cloud генерирует публичные и временные URL как обычно.
+Laravel не обслуживает созданный таким способом локальный диск по HTTP. У него нет пути монтирования, поэтому он не может генерировать URL. Тем не менее с него можно [отдавать файлы на скачивание](#downloading-files). Созданные таким способом диски S3 и Laravel Cloud, а также диски с пользовательским драйвером генерируют публичные и временные URL, если их драйверы это поддерживают.
 
 <a name="retrieving-files"></a>
 ## Получение файлов
@@ -414,7 +415,7 @@ upload, err := storage.TemporaryUploadURLWithType(r, "incoming/video.mp4", 5*tim
 <a name="file-paths"></a>
 ### Пути к файлам
 
-Некоторым инструментам, например библиотекам для работы с изображениями и программам командной строки, нужен файл на диске. Для локального диска `Path` возвращает путь к файлу в файловой системе. Если передать пустой путь, метод вернёт корневой каталог диска. Для нелокального диска, например диска S3 или bucket Laravel Cloud, `Path` возвращает ошибку, соответствующую `errors.ErrUnsupported`. В таком случае читайте байты файла из хранилища:
+Некоторым инструментам, например библиотекам для работы с изображениями и программам командной строки, нужен файл на диске. Для локального диска `Path` возвращает путь к файлу в файловой системе. Если передать пустой путь, метод вернёт корневой каталог диска. Для нелокального диска, например диска S3, диска Laravel Cloud или диска с пользовательским драйвером, `Path` возвращает ошибку, соответствующую `errors.ErrUnsupported`. В таком случае читайте байты файла из хранилища:
 
 ```go
 path, err := storage.Use("local").Path(r, "imports/orders.csv")
@@ -637,6 +638,139 @@ exists, err := storage.DirectoryExists(r, "reports/2026")
 err = storage.DeleteDirectory(r, "reports/2025")
 ```
 
+<a name="custom-drivers"></a>
+## Пользовательские драйверы
+
+Чтобы использовать хранилище, для которого нет встроенного драйвера, например Google Cloud Storage, Azure Blob Storage или сервер SFTP, реализуйте интерфейс `storage.Driver`. Laravel проверяет пути, применяет лимиты чтения, отдаёт файлы на скачивание и управляет [дисками с резервным источником чтения](#read-through-disks). Поэтому в драйвере достаточно реализовать шесть основных методов:
+
+```go
+package gcs
+
+import (
+	"context"
+	"io"
+	"io/fs"
+	"iter"
+
+	"go.laravel.com/storage"
+)
+
+type Driver struct {
+	Bucket string
+}
+
+func (d *Driver) Open(ctx context.Context, path string) (io.ReadCloser, storage.Metadata, error) {
+	// Open the object for streaming, or return an error matching fs.ErrNotExist...
+	return nil, storage.Metadata{}, &fs.PathError{Op: "open", Path: path, Err: fs.ErrNotExist}
+}
+
+func (d *Driver) Write(ctx context.Context, path string, r io.Reader) error {
+	// Stream r to path, replacing any existing object...
+	return nil
+}
+
+func (d *Driver) Stat(ctx context.Context, path string) (storage.Metadata, error) {
+	// Return storage.Metadata{Size, ContentType, LastModified}, or fs.ErrNotExist...
+	return storage.Metadata{}, &fs.PathError{Op: "stat", Path: path, Err: fs.ErrNotExist}
+}
+
+func (d *Driver) Delete(ctx context.Context, path string) error {
+	// Delete path, returning nil when the file is already missing...
+	return nil
+}
+
+func (d *Driver) List(
+	ctx context.Context,
+	directory string,
+	kind storage.EntryKind,
+	recursive bool,
+) iter.Seq2[string, error] {
+	// Yield paths relative to the disk root, or nothing when missing...
+	return func(yield func(string, error) bool) {}
+}
+
+func (d *Driver) DeleteDirectory(ctx context.Context, path string) error {
+	// Delete path and every file inside it, returning nil when missing...
+	return nil
+}
+```
+
+Если файла нет, возвращайте ошибку, соответствующую `fs.ErrNotExist`, из методов `Open` и `Stat`. Если не удалось удалить какие-то файлы, возвращайте ошибку типа `*storage.DeleteError` из метода `DeleteDirectory`. Если значение типа `io.ReadCloser`, которое возвращает `Open`, реализует также интерфейс `io.Seeker`, Laravel передаёт ему вызовы `Seek` напрямую. Иначе Laravel использует `Metadata.Size`, чтобы менять позицию чтения.
+
+Дополнительные возможности описаны небольшими интерфейсами в пакете `storage`. Реализуйте только те, которые ваше хранилище поддерживает напрямую. Реализуйте `storage.Copier`, `storage.Renamer`, `storage.BatchDeleter`, `storage.RangeReader`, `storage.DirectoryMaker` или `storage.DirectoryChecker`, если сервис поддерживает соответствующие операции напрямую. Тогда Laravel сможет обойтись без запасного варианта с потоковой обработкой или последовательным выполнением операций. Для генерации публичных и подписанных URL реализуйте `storage.URLGenerator`, `storage.TemporaryURLGenerator` и `storage.TemporaryUploadURLGenerator`. Интерфейс `storage.Locator` позволяет задать канонический идентификатор каждого объекта, например `gs://bucket/path`. Он защищает файл от удаления при перемещении между двумя дисками, настроенными на один и тот же bucket:
+
+```go
+func (d *Driver) URL(ctx context.Context, path string) (string, error) {
+	return "https://storage.googleapis.com/" + d.Bucket + "/" + path, nil
+}
+
+func (d *Driver) TemporaryURL(
+	ctx context.Context,
+	path string,
+	lifetime time.Duration,
+	options storage.TemporaryURLOptions,
+) (string, error) {
+	// Sign a download URL that expires after lifetime...
+	return "", nil
+}
+
+func (d *Driver) TemporaryUploadURL(
+	ctx context.Context,
+	path string,
+	lifetime time.Duration,
+	contentType string,
+) (storage.SignedRequest, error) {
+	// Return storage.SignedRequest{URL, Method, Header} for a direct upload...
+	return storage.SignedRequest{}, nil
+}
+
+func (d *Driver) Location(path string) string {
+	return "gs://" + d.Bucket + "/" + path
+}
+```
+
+Зарегистрируйте драйвер по имени в опции `Register` в файле `bootstrap/app.go`:
+
+```go
+// bootstrap/app.go
+return laravel.Options{
+	Configure: configure,
+	// ...
+
+	Register: func(app *laravel.Registrar) error {
+		app.StorageDriver("gcs", func(settings any) (storage.Driver, error) {
+			cfg, ok := settings.(gcs.Settings)
+			if !ok {
+				return nil, fmt.Errorf("expected gcs.Settings, got %T", settings)
+			}
+
+			return &gcs.Driver{Bucket: cfg.Bucket}, nil
+		})
+
+		return nil
+	},
+}
+```
+
+В [пакете](packages.md#what-a-package-can-add) зарегистрируйте драйвер в методе `Register` с помощью `app.StorageDriver`. Затем в функции `configure` объявите диск через `config.CustomDisk` и укажите имя драйвера. Если один драйвер используют несколько дисков, задайте `Settings` для каждого диска отдельно:
+
+```go
+func configure(cfg *config.Config, env *config.Env) {
+	cfg.Filesystems.Disks["gcs"] = config.CustomDisk{
+		Driver:   "gcs",
+		Settings: gcs.Settings{Bucket: env.String("GCS_BUCKET")},
+	}
+}
+```
+
+Чтобы сделать этот диск диском по умолчанию, укажите его в `.env`. Можно также обратиться к нему по имени с помощью `storage.Use("gcs")`:
+
+```ini
+FILESYSTEM_DISK=gcs
+```
+
+После регистрации драйвера можно также создавать безымянные диски по запросу с помощью `storage.Build(ctx, config.CustomDisk{Driver: "gcs", Settings: ...})`.
+
 <a name="testing"></a>
 ## Тестирование
 
@@ -676,4 +810,4 @@ func TestUsersCanUploadAnAvatar(t *testing.T) {
 }
 ```
 
-Для диска с включённым fake также доступны `AssertMissing` и `AssertContents`. Они позволяют проверить, что файла нет или что его содержимое точно совпадает с ожидаемым. Такой диск сохраняет путь монтирования, поэтому его URL продолжают работать, а диск S3 с включённым fake отдаёт файлы по пути `/<name>`. У каждого теста свой каталог для fake, поэтому параллельно выполняющиеся тесты никогда не работают с одними и теми же файлами. Подробнее об отправке файлов в тестах читайте в разделе [о загрузке файлов](testing.md#uploading-files) руководства по тестированию.
+Для диска с включённым fake также доступны `AssertMissing` и `AssertContents`. Они позволяют проверить, что файла нет или что его содержимое точно совпадает с ожидаемым. Такой диск сохраняет путь монтирования, поэтому его URL продолжают работать, а диски S3 и диски с пользовательским драйвером при включённом fake отдают файлы по пути `/<name>`. У каждого теста свой каталог для fake, поэтому параллельно выполняющиеся тесты никогда не работают с одними и теми же файлами. Подробнее об отправке файлов в тестах читайте в разделе [о загрузке файлов](testing.md#uploading-files) руководства по тестированию.
