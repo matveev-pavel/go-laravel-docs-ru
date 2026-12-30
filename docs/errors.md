@@ -445,11 +445,13 @@ func reportError(ctx context.Context, err error) {
 
 Чтобы отправлять сведения о сбоях в Sentry, см. раздел [Sentry](logging.md#sentry) в руководстве по logging. В нём приведён полный пример hook `Report`.
 
-Ошибка в Go не содержит трассировку стека. Чтобы помочь вам найти место сбоя, Laravel добавляет в запись log поле `location` с именем файла и номером строки, где обработчик или middleware вызвал `web.Fail`, `web.Abort` или `web.Abortf`. Для каждой ошибки, о которой Laravel сообщает, он также записывает её тип в Go в поле `type`:
+В поле `type` записи log Laravel указывает тип Go каждой ошибки, о которой сообщает. В поле `location` указаны файл и номер строки, где ваш обработчик или middleware вызвал `web.Fail`, `web.Abort` или `web.Abortf`:
 
 ```text
 level=ERROR msg="charge failed: connection refused" method=POST path=/orders location=/srv/app/handlers/orders/orders.go:42 type=*net.OpError request_id=6f1c0a9d2b3e4f5a8c7d9e0f1a2b3c4d
 ```
+
+Если запрос к базе данных завершается ошибкой, `*db.QueryError` содержит трассировку стека. Поэтому и `location`, и Sentry указывают на строку кода, где выполнялся запрос.
 
 <a name="ignoring-errors"></a>
 ### Игнорирование ошибок

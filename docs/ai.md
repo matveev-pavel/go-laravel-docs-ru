@@ -195,13 +195,15 @@ GEMINI_MODEL=gemini-4-hydrogen
 <a name="elevenlabs"></a>
 ### ElevenLabs
 
-Чтобы синтезировать речь или расшифровывать аудио через ElevenLabs, задайте `ELEVENLABS_API_KEY` и установите для `AI_AUDIO_PROVIDER` или `AI_TRANSCRIPTION_PROVIDER` значение `eleven`:
+Чтобы настроить ElevenLabs для синтеза речи или расшифровки аудио, задайте `ELEVENLABS_API_KEY` и установите для `AI_AUDIO_PROVIDER` или `AI_TRANSCRIPTION_PROVIDER` значение `eleven`:
 
 ```env
 AI_AUDIO_PROVIDER=eleven
 AI_TRANSCRIPTION_PROVIDER=eleven
 ELEVENLABS_API_KEY=your-api-key
 ```
+
+Голоса ElevenLabs, которые Laravel использует по умолчанию, доступны только на платном тарифе. Если у вас бесплатный тариф, передайте в `.Voice(...)` ID голоса, доступного вашему аккаунту.
 
 Модели по умолчанию можно изменить через `ELEVENLABS_AUDIO_MODEL` (по умолчанию `eleven_multilingual_v2`) и `ELEVENLABS_TRANSCRIPTION_MODEL` (по умолчанию `scribe_v2`). Чтобы использовать другой базовый URL, задайте `ELEVENLABS_URL`. ElevenLabs поддерживает только генерацию и расшифровку аудио.
 
@@ -1139,6 +1141,9 @@ var FrontDesk = ai.Agent("front-desk").
 	)
 ```
 
+> [!NOTE]
+> Субагенты не могут использовать инструменты, для которых нужно [подтверждение человека](#tool-approvals). Если субагент вызовет такой инструмент, тот не запустится, а родительский агент получит сообщение об ошибке вызова. Регистрируйте инструменты, требующие подтверждения, у родительского агента.
+
 <a name="dynamic-and-provider-tools"></a>
 ### Динамические инструменты и инструменты провайдера
 
@@ -1563,7 +1568,7 @@ func ApproveRefund(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return web.RedirectBack(r)
+	return web.Back()
 }
 ```
 

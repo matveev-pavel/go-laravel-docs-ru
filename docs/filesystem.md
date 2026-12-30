@@ -87,7 +87,7 @@ cfg.Filesystems.Disks["documents"] = config.LocalDisk{
 
 С такой конфигурацией любой может скачать файл `banners/hero.png` с диска `images` по адресу `https://example.com/images/banners/hero.png`. Файлы с диска `documents` можно скачать по пути `/documents` только по временным URL.
 
-Если путь одного из маршрутов приложения совпадает с путём монтирования диска, приоритет у маршрута.
+Если запрос файла совпадает с одним из маршрутов приложения, приоритет у маршрута. Например, `/{locale}/about` обрабатывает запрос к `/storage/about`. При более общем маршруте с подстановочным параметром, например `/{path...}`, Laravel по-прежнему отдаёт с диска файлы по пути `/storage`.
 
 <a name="laravel-cloud-object-storage"></a>
 ### Laravel Cloud Object Storage
