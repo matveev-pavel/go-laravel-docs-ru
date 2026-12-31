@@ -85,6 +85,7 @@ laravel queue:work --queue=high,default
 | Переменная | Что задаёт | По умолчанию |
 | --- | --- | --- |
 | `QUEUE_CONNECTION` | Соединение по умолчанию | `database` или `sync`, если базы данных нет |
+| `QUEUE_CACHE_STORE` | Хранилище cache для сигналов, которые получают worker, а также для счётчиков ошибок у job, блокировок для уникальных job и состояния debounce | Хранилище cache по умолчанию |
 | `DB_QUEUE_CONNECTION`, `DB_QUEUE_TABLE`, `DB_QUEUE` | [Соединение с базой данных](database.md#using-more-than-one-database), таблицу и queue по умолчанию для соединения `database` | База данных по умолчанию, `jobs` и `default` |
 | `REDIS_QUEUE_CONNECTION`, `REDIS_QUEUE` | Соединение с Redis и queue по умолчанию для соединения `redis` | `default` и `default` |
 | `DB_QUEUE_FAILED_CONNECTION`, `DB_QUEUE_FAILED_TABLE` | Где хранятся [job, завершившиеся ошибкой](#failed-jobs) | База данных по умолчанию и `failed_jobs` |
@@ -545,7 +546,7 @@ func (UpdateSearchIndex) Handle(ctx context.Context) error {
 Пока `UpdateSearchIndex` ждёт в queue или выполняется, Laravel молча игнорирует повторные отправки независимо от соединения и queue. Блокировка снимается автоматически, когда job завершает работу или окончательно завершается ошибкой.
 
 > [!WARNING]
-> Уникальные job используют [атомарные блокировки в cache](cache.md#atomic-locks). У всех процессов, отправляющих job, и у всех worker должно быть общее хранилище cache по умолчанию, например `database` или `redis`.
+> Уникальные job используют [атомарные блокировки в cache](cache.md#atomic-locks). У всех процессов, отправляющих job, и у всех worker должно быть общее [хранилище cache для queue](#configuration), например `database` или `redis`.
 
 <a name="unique-id-and-lock-duration"></a>
 #### Уникальный ID и время действия блокировки
@@ -609,7 +610,7 @@ func (j UpdateSearchIndex) Handle(ctx context.Context) error {
 return queue.Options{DebounceFor: 30 * time.Second, MaxWait: 2 * time.Minute}
 ```
 
-Laravel хранит состояние debounce в хранилище [cache](cache.md) по умолчанию. Используйте общее хранилище, например `database` или `redis`. Соединение `sync` выполняет job сразу, поэтому debounce в нём не применяется.
+Laravel хранит состояние debounce в [хранилище cache для queue](#configuration). Используйте общее хранилище, например `database` или `redis`. Соединение `sync` выполняет job сразу, поэтому debounce в нём не применяется.
 
 <a name="job-options"></a>
 ## Повторы и тайм-ауты
@@ -658,7 +659,7 @@ func (SyncContacts) JobOptions() queue.Options {
 }
 ```
 
-Worker ведут счёт ошибок в хранилище [cache](cache.md) по умолчанию. Используйте общее хранилище, например `database` или `redis`.
+Worker ведут счёт ошибок в [хранилище cache для queue](#configuration). Используйте общее хранилище, например `database` или `redis`.
 
 <a name="inside-a-job"></a>
 ## Внутри job
@@ -1286,7 +1287,7 @@ Worker продолжают выполнять ту версию кода, с к
 laravel queue:restart
 ```
 
-Сигналы перезапуска передаются через хранилище [cache](cache.md) по умолчанию. Используйте общее хранилище, например `database` или `redis`.
+Worker читают сигналы перезапуска из [хранилища cache для queue](#configuration). Используйте общее хранилище, например `database` или `redis`.
 
 <a name="pausing-queues"></a>
 ### Приостановка queue
@@ -1304,7 +1305,7 @@ Worker доведут до конца уже запущенные job и не б
 laravel queue:continue database:emails
 ```
 
-Передайте `--all` команде `queue:pause` или `queue:continue`, чтобы приостановить или возобновить все queue во всех соединениях. Как и в случае с `queue:restart`, состояние приостановки хранится в общем хранилище cache по умолчанию.
+Передайте `--all` команде `queue:pause` или `queue:continue`, чтобы приостановить или возобновить все queue во всех соединениях. Worker читают сигналы приостановки и перезапуска из одного и того же [хранилища cache для queue](#configuration).
 
 <a name="counting-jobs"></a>
 ### Подсчёт job
